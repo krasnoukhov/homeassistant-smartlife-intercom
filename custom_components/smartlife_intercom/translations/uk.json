@@ -1,0 +1,71 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Підключити домофон Smart Life",
+        "description": "Smart Life надішле одноразовий код на пошту.",
+        "data": {
+          "email": "Пошта",
+          "country_code": "Код країни"
+        }
+      },
+      "otp": {
+        "title": "Введіть код Smart Life",
+        "description": "Введіть одноразовий код, надісланий на {email}.",
+        "data": {
+          "otp": "Одноразовий код"
+        }
+      },
+      "device": {
+        "title": "Виберіть домофон",
+        "data": {
+          "device_id": "Домофон"
+        }
+      },
+      "reconfigure": {
+        "title": "Оновити сесію камери Smart Life",
+        "description": "Smart Life надішле одноразовий код на пошту.",
+        "data": {
+          "email": "Пошта",
+          "country_code": "Код країни"
+        }
+      },
+      "reauth_failed": {
+        "title": "Smart Life недоступний",
+        "description": "Не вдалося надіслати одноразовий код. Спробуйте пізніше."
+      }
+    },
+    "error": {
+      "cannot_connect": "Не вдається підключитися до Smart Life.",
+      "invalid_otp": "Код неправильний або протермінований.",
+      "no_devices": "Домофон із кнопками Door і Gate не знайдено."
+    },
+    "abort": {
+      "already_configured": "Цей домофон уже підключено.",
+      "reauth_successful": "Авторизацію Smart Life відновлено."
+    }
+  },
+  "entity": {
+    "camera": {
+      "live": {
+        "name": "Наживо"
+      }
+    },
+    "button": {
+      "open_door": {
+        "name": "Відчинити двері"
+      },
+      "open_gate": {
+        "name": "Відчинити ворота"
+      }
+    }
+  },
+  "exceptions": {
+    "auth_failed": {
+      "message": "Авторизація Smart Life завершилась. Потрібно підключити інтеграцію знову."
+    },
+    "open_failed": {
+      "message": "Не вдалося відправити команду відчинення: {error}"
+    }
+  }
+}

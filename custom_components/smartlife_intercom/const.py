@@ -1,0 +1,26 @@
+from typing import Final
+
+DOMAIN: Final = "smartlife_intercom"
+MANUFACTURER: Final = "ABLE / Tuya"
+MODEL: Final = "Diamond WF-FHD"
+MODEL_ID: Final = "d6m0i6jru5m3wmta"
+
+CONF_COUNTRY_CODE: Final = "country_code"
+CONF_DEVICE_ID: Final = "device_id"
+CONF_DEVICE_NAME: Final = "device_name"
+CONF_ENDPOINT: Final = "endpoint"
+CONF_SID: Final = "sid"
+CONF_ECODE: Final = "ecode"
+CONF_PARTNER_IDENTITY: Final = "partner_identity"
+
+DEFAULT_COUNTRY_CODE: Final = "380"
+DEFAULT_ENDPOINT: Final = "https://a1.tuyaeu.com/api.json"
+UPDATE_INTERVAL_SECONDS: Final = 60
+CAMERA_PORT: Final = 8556
+CAMERA_PHONE_DEVICE_ID: Final = "a" * 44
+CAMERA_CHANNEL_KEY: Final = "071d81fa"
+CAMERA_PACKAGE: Final = "com.tuya.smartlife"
+
+LOCK_DOOR: Final = 148
+LOCK_GATE: Final = 232
+LOCK_DPS: Final = frozenset((LOCK_DOOR, LOCK_GATE))
