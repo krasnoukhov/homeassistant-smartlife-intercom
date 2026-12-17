@@ -9,6 +9,8 @@ P2P camera stream through Home Assistant. This integration adds:
 
 - OTP-based Smart Life login and reauthentication
 - button entities for the two private relay DPs
+- event entities that say whether the monitor got each press, and catch opens
+  from the monitor's screen or the Smart Life app
 - a local live camera entity using Smart Life's WebRTC/P2P path
 - a bundled Linux AMD64 bridge that exposes RTSP only on `127.0.0.1`
 - HEVC video and PCMU audio for Home Assistant (WebRTC carries the audio;
@@ -27,8 +29,9 @@ flowchart LR
     F -->|mobile API login| SL[Smart Life cloud]
     SL -->|SID, ecode, partner identity| HA[SmartLifeApi]
 
-    HA -->|poll device every 60 s| SL
+    HA -->|poll device and DP log every 60 s| SL
     HA -->|button DP 148 or 232| SL
+    HA -->|read DP log after a press| SL
     SL -->|cloud command| M[Intercom monitor]
 
     C[HA camera entity] -->|request stream| B[CameraBridge]
@@ -108,7 +111,30 @@ the apartment complex ground-floor entrance and works while an intercom
 connection is active; DP 232 clicks an otherwise unused relay and is kept for
 testing.
 
-### 4. Live camera
+### 4. Command acknowledgement
+
+The monitor reports a lock DP back (`false`) within a second of getting a
+write, with or without a call. Smart Life's device log,
+`tuya.m.smart.operate.all.log`, shows that report about 2 s later. It is the
+only acknowledgement there is: it means the monitor got the command, not that
+a door opened (the entrance opens only during a call).
+
+[`SmartLifeIntercomLockEvent`](custom_components/smartlife_intercom/event.py)
+adds one event entity per lock DP. After a press the coordinator reads the log
+every 2 s for up to 15 s:
+
+| Event type | Meaning | Attributes |
+| --- | --- | --- |
+| `received` | the monitor reported the DP after this press | `pressed_at`, `reported_at` |
+| `not_received` | no report within 15 s | `pressed_at` |
+| `external` | a report with no press from Home Assistant: the monitor's screen or the Smart Life app | `reported_at` |
+
+The coordinator also reads the log on its 60 s refresh, so `external` arrives
+up to a minute late. Reports from before setup never fire. The log allows
+about one request per second (`FREQUENCY_LIMIT_ERROR`), so log reads are
+spaced 1.5 s apart, and a failed read only skips that round.
+
+### 5. Live camera
 
 [`SmartLifeIntercomCamera`](custom_components/smartlife_intercom/camera.py)
 is a Home Assistant `Camera` entity with stream support. On the first stream
@@ -188,9 +214,8 @@ physical lock.
 - The current integration targets the ABLE Diamond WF-FHD product ID.
 - Live video requires an Internet/P2P session even though the RTSP output is
   local.
-- Smart Life reports no reliable physical confirmation for a relay; successful
-  delivery means the cloud accepted the command, not that a connected lock
-  mechanically opened.
+- Nothing confirms that a door opened. The `received` event means the monitor
+  got the command; the entrance still opens only during a call.
 - DP 148 currently requires an active intercom media connection.
 
 ## Development
@@ -205,8 +230,8 @@ All code changes to `main` must go through a pull request. Do not commit config
 entries, OTP values, SID/ecode data, or real device IDs.
 
 The test suite covers OTP/configure/reconfigure flows, private-schema
-discovery, exact DP request shape, button failures, and loopback RTSP source
-selection.
+discovery, exact DP request shape, button failures, press acknowledgement and
+external opens from the DP log, and loopback RTSP source selection.
 
 ## Third-party software
 
@@ -226,6 +251,7 @@ for the bundled MIT notice and local changes.
 - [OTP config flow](custom_components/smartlife_intercom/config_flow.py)
 - [Device coordinator](custom_components/smartlife_intercom/coordinator.py)
 - [Relay button entities](custom_components/smartlife_intercom/button.py)
+- [Lock command event entities](custom_components/smartlife_intercom/event.py)
 - [Camera entity](custom_components/smartlife_intercom/camera.py)
 - [Bridge process lifecycle](custom_components/smartlife_intercom/bridge.py)
 - [Focused tests](tests/test_smartlife_intercom.py)

@@ -58,6 +58,32 @@
       "open_gate": {
         "name": "Відчинити ворота"
       }
+    },
+    "event": {
+      "door": {
+        "name": "Двері",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "received": "Монітор отримав",
+              "not_received": "Не дійшло",
+              "external": "З монітора або додатку"
+            }
+          }
+        }
+      },
+      "gate": {
+        "name": "Ворота",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "received": "Монітор отримав",
+              "not_received": "Не дійшло",
+              "external": "З монітора або додатку"
+            }
+          }
+        }
+      }
     }
   },
   "exceptions": {

@@ -58,6 +58,32 @@
       "open_gate": {
         "name": "Open gate"
       }
+    },
+    "event": {
+      "door": {
+        "name": "Door",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "received": "Received by the monitor",
+              "not_received": "Not received",
+              "external": "From the monitor or the app"
+            }
+          }
+        }
+      },
+      "gate": {
+        "name": "Gate",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "received": "Received by the monitor",
+              "not_received": "Not received",
+              "external": "From the monitor or the app"
+            }
+          }
+        }
+      }
     }
   },
   "exceptions": {
