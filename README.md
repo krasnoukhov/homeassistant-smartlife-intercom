@@ -120,8 +120,8 @@ request:
 4. The bridge accepts RTP from the camera's Smart Life data channel and
    forwards it over RTSP.
 5. The bridge's RTSP server listens only on `127.0.0.1:8556`. A small TCP
-   proxy listens on the HA container's unpublished port `8557` so Supervisor
-   add-ons can reach it; the port is not forwarded from the host or LAN.
+   proxy listens on the HA Supervisor bridge address `172.30.32.1:8557` so
+   add-ons can reach it; the port is not exposed on the LAN interface.
 6. Home Assistant's Stream integration remuxes the loopback source to LL-HLS fMP4 for
    the frontend.
 
@@ -153,8 +153,8 @@ executable can be started.
 ## Security and behavior
 
 - The bridge RTSP listener binds only to `127.0.0.1:8556`. The add-on-facing
-  TCP proxy uses `8557` inside the Home Assistant container; the port is not
-  published to the host or LAN.
+  TCP proxy binds only to `172.30.32.1:8557` on the Supervisor bridge; it is
+  not exposed on the LAN interface.
 - Smart Life SID/ecode/partner credentials remain in the HA config entry.
 - Camera startup is local; Smart Life cloud/P2P is used for the media session.
 - Setup and coordinator refreshes never activate either relay.
