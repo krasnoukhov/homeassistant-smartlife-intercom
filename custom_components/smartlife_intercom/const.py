@@ -17,6 +17,8 @@ DEFAULT_COUNTRY_CODE: Final = "380"
 DEFAULT_ENDPOINT: Final = "https://a1.tuyaeu.com/api.json"
 UPDATE_INTERVAL_SECONDS: Final = 60
 CAMERA_PORT: Final = 8556
+# The bridge binary itself; clients use CAMERA_PORT, which fixes its audio
+CAMERA_BRIDGE_PORT: Final = 8558
 CAMERA_PROXY_HOST: Final = "172.30.32.1"
 CAMERA_PROXY_PORT: Final = 8557
 CAMERA_PHONE_DEVICE_ID: Final = "a" * 44

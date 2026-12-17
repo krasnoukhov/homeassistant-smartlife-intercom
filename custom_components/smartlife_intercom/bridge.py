@@ -12,6 +12,7 @@ from homeassistant.core import HomeAssistant
 
 from .api import APP_KEY
 from .const import (
+    CAMERA_BRIDGE_PORT,
     CAMERA_CHANNEL_KEY,
     CAMERA_PACKAGE,
     CAMERA_PHONE_DEVICE_ID,
@@ -25,6 +26,7 @@ from .const import (
     CONF_PARTNER_IDENTITY,
     CONF_SID,
 )
+from .rtsp import relay_from_bridge
 
 LOGGER = logging.getLogger(__name__)
 
@@ -46,7 +48,7 @@ class CameraBridge:
         self.entry = entry
         self._process: asyncio.subprocess.Process | None = None
         self._monitor: asyncio.Task | None = None
-        self._proxy_server: asyncio.AbstractServer | None = None
+        self._proxy_servers: list[asyncio.AbstractServer] = []
         self._proxy_tasks: set[asyncio.Task] = set()
         self._start_lock = asyncio.Lock()
         self._log_path: Path | None = None
@@ -122,7 +124,7 @@ class CameraBridge:
                 "--camera-name",
                 data[CONF_DEVICE_NAME],
                 "--port",
-                str(CAMERA_PORT),
+                str(CAMERA_BRIDGE_PORT),
             ]
             try:
                 self._process = await asyncio.create_subprocess_exec(
@@ -151,7 +153,7 @@ class CameraBridge:
                     return False
                 try:
                     _reader, writer = await asyncio.wait_for(
-                        asyncio.open_connection("127.0.0.1", CAMERA_PORT),
+                        asyncio.open_connection("127.0.0.1", CAMERA_BRIDGE_PORT),
                         timeout=0.2,
                     )
                 except (OSError, TimeoutError):
@@ -175,10 +177,10 @@ class CameraBridge:
     async def async_stop(self) -> None:
         process = self._process
         self._process = None
-        if self._proxy_server is not None:
-            proxy_server = self._proxy_server
-            self._proxy_server = None
+        proxy_servers, self._proxy_servers = self._proxy_servers, []
+        for proxy_server in proxy_servers:
             proxy_server.close()
+        for proxy_server in proxy_servers:
             await proxy_server.wait_closed()
         for task in tuple(self._proxy_tasks):
             task.cancel()
@@ -199,23 +201,26 @@ class CameraBridge:
             await process.wait()
 
     async def _async_start_proxy(self) -> None:
-        if self._proxy_server is not None:
+        """Serves the bridge's RTSP to HA (loopback) and to add-ons (Supervisor)."""
+        if self._proxy_servers:
             return
-        try:
-            self._proxy_server = await asyncio.start_server(
-                self._async_proxy_connection,
-                CAMERA_PROXY_HOST,
-                CAMERA_PROXY_PORT,
+        for host, port in (
+            ("127.0.0.1", CAMERA_PORT),
+            (CAMERA_PROXY_HOST, CAMERA_PROXY_PORT),
+        ):
+            try:
+                self._proxy_servers.append(
+                    await asyncio.start_server(
+                        self._async_proxy_connection, host, port
+                    )
+                )
+            except OSError as err:
+                raise CameraBridgeError(
+                    f"Could not start internal RTSP proxy on {host}:{port}: {err}"
+                ) from err
+            LOGGER.info(
+                "Smart Life intercom RTSP proxy listening on %s:%s", host, port
             )
-        except OSError as err:
-            raise CameraBridgeError(
-                f"Could not start internal RTSP proxy: {err}"
-            ) from err
-        LOGGER.info(
-            "Smart Life intercom RTSP proxy listening on %s:%s",
-            CAMERA_PROXY_HOST,
-            CAMERA_PROXY_PORT,
-        )
 
     async def _async_proxy_connection(
         self,
@@ -228,14 +233,16 @@ class CameraBridge:
         upstream_writer: asyncio.StreamWriter | None = None
         try:
             upstream_reader, upstream_writer = await asyncio.open_connection(
-                "127.0.0.1", CAMERA_PORT
+                "127.0.0.1", CAMERA_BRIDGE_PORT
             )
             await asyncio.gather(
                 _relay_stream(client_reader, upstream_writer),
-                _relay_stream(upstream_reader, client_writer),
+                relay_from_bridge(upstream_reader, client_writer),
             )
         except asyncio.CancelledError:
             raise
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # a viewer left
         except OSError as err:
             LOGGER.warning("Smart Life intercom RTSP proxy connection failed: %s", err)
         finally:

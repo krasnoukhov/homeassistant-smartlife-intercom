@@ -1,6 +1,8 @@
+import asyncio
 import os
+import struct
 import sys
-from unittest.mock import AsyncMock, PropertyMock, patch
+from unittest.mock import AsyncMock, PropertyMock, call, patch
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -18,6 +20,7 @@ from custom_components.smartlife_intercom.api import (
 )
 from custom_components.smartlife_intercom.bridge import CameraBridge
 from custom_components.smartlife_intercom.const import (
+    CAMERA_BRIDGE_PORT,
     CAMERA_PORT,
     CAMERA_PROXY_HOST,
     CAMERA_PROXY_PORT,
@@ -32,6 +35,7 @@ from custom_components.smartlife_intercom.const import (
     LOCK_DOOR,
     LOCK_GATE,
 )
+from custom_components.smartlife_intercom.rtsp import PcmToMuLaw, relay_from_bridge
 
 DEVICE_ID = "bf00000000000000000000"
 DEVICE = {
@@ -408,9 +412,71 @@ async def test_camera_bridge_opens_internal_rtsp_proxy(
     ) as start_server:
         await bridge._async_start_proxy()
 
-    start_server.assert_awaited_once_with(
-        bridge._async_proxy_connection,
-        CAMERA_PROXY_HOST,
-        CAMERA_PROXY_PORT,
+    assert start_server.await_args_list == [
+        call(bridge._async_proxy_connection, "127.0.0.1", CAMERA_PORT),
+        call(bridge._async_proxy_connection, CAMERA_PROXY_HOST, CAMERA_PROXY_PORT),
+    ]
+    assert bridge._proxy_servers == [server, server]
+    assert CAMERA_BRIDGE_PORT not in (CAMERA_PORT, CAMERA_PROXY_PORT)
+
+
+def rtp(payload_type: int, seq: int, timestamp: int, payload: bytes) -> bytes:
+    return (
+        bytes([0x80, payload_type])
+        + struct.pack(">HII", seq, timestamp, 0x01020304)
+        + payload
     )
-    assert bridge._proxy_server is server
+
+
+# The bridge's audio: 40 ms of PCM16LE per packet, timestamps step 639
+PCM = struct.pack("<320h", 0, 32767, -32768, -1, *([1000] * 316))
+
+
+def test_pcm_audio_becomes_mulaw() -> None:
+    audio = PcmToMuLaw()
+    first = audio.convert(rtp(0, 7, 223654, PCM))
+    second = audio.convert(rtp(0, 8, 223654 + 639, PCM))
+
+    assert len(first) == 12 + 320
+    assert first[:4] == bytes([0x80, 0, 0, 7])
+    assert struct.unpack(">I", first[4:8])[0] == 223654 // 2
+    assert struct.unpack(">I", second[4:8])[0] == 223654 // 2 + 320
+    assert first[8:12] == bytes([1, 2, 3, 4])
+    # G.711 μ-law: silence, loudest positive, loudest negative, -1, then 1000
+    assert first[12:16] == bytes([0xFF, 0x80, 0x00, 0x7E])
+    assert first[16:] == bytes([0xCE]) * 316
+
+
+def test_other_packets_pass_unchanged() -> None:
+    audio = PcmToMuLaw()
+    video = rtp(96, 1, 0, b"hevc")
+    rtcp = bytes([0x80, 200]) + bytes(26)
+
+    assert audio.convert(video) == video
+    assert audio.convert(rtcp) == rtcp
+    assert audio.convert(b"\x80\x00") == b"\x80\x00"
+
+
+async def test_rtsp_relay_converts_only_audio() -> None:
+    reply = b"RTSP/1.0 200 OK\r\nCSeq: 2\r\nContent-Length: 5\r\n\r\nv=0\r\n"
+    video = rtp(96, 1, 0, b"hevc")
+    audio = rtp(0, 2, 1000, PCM)
+    reader = asyncio.StreamReader()
+    reader.feed_data(
+        reply
+        + b"$\x00" + struct.pack(">H", len(video)) + video
+        + b"$\x02" + struct.pack(">H", len(audio)) + audio
+    )
+    reader.feed_eof()
+    writer = AsyncMock()
+    writer.write = lambda data: sent.extend(data)
+    sent = bytearray()
+
+    await relay_from_bridge(reader, writer)
+
+    converted = PcmToMuLaw().convert(audio)
+    assert bytes(sent) == (
+        reply
+        + b"$\x00" + struct.pack(">H", len(video)) + video
+        + b"$\x02" + struct.pack(">H", len(converted)) + converted
+    )
