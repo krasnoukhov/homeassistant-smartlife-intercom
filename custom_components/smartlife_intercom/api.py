@@ -1,15 +1,17 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
 import time
 import uuid
+from collections.abc import Iterable
 from typing import Any
 
 from aiohttp import ClientError, ClientSession
 
-from .const import DEFAULT_ENDPOINT, LOCK_DPS, MODEL_ID
+from .const import DEFAULT_ENDPOINT, DP_LOG_SPACING_SECONDS, LOCK_DPS, MODEL_ID
 
 APP_KEY = "ekmnwp9f5pnh3trdtpgy"
 APP_SECRET = "r3me7ghmxjevrvnpemwmhw3fxtacphyg"
@@ -75,6 +77,8 @@ class SmartLifeApi:
         self._group_ids: dict[str, str] = {}
         self.ecode = ""
         self.partner_identity = ""
+        self._log_lock = asyncio.Lock()
+        self._log_next = 0.0
 
     async def async_send_otp(self) -> None:
         await self._async_request(
@@ -149,6 +153,39 @@ class SmartLifeApi:
         if not isinstance(result, dict):
             raise SmartLifeError("Smart Life returned no device data")
         return result
+
+    async def async_get_dp_log(
+        self, device_id: str, dp_ids: Iterable[int], limit: int = 20
+    ) -> list[tuple[int, int]]:
+        """Newest reports of these DPs as (dp, unix time), from Smart Life's device log."""
+        # Rejects calls closer than ~1 s with FREQUENCY_LIMIT_ERROR
+        async with self._log_lock:
+            if (wait := self._log_next - time.monotonic()) > 0:
+                await asyncio.sleep(wait)
+            try:
+                result = await self._async_request(
+                    "tuya.m.smart.operate.all.log",
+                    {
+                        "devId": device_id,
+                        "dpIds": ",".join(str(dp) for dp in sorted(dp_ids)),
+                        "offset": 0,
+                        "limit": limit,
+                        "startTime": "",
+                        "endTime": "",
+                        "sortType": "DESC",
+                    },
+                )
+            finally:
+                self._log_next = time.monotonic() + DP_LOG_SPACING_SECONDS
+        reports: list[tuple[int, int]] = []
+        if not isinstance(result, dict):
+            return reports
+        for item in result.get("dps") or []:
+            try:
+                reports.append((int(item["dpId"]), int(item["timeStamp"])))
+            except (KeyError, TypeError, ValueError):
+                continue
+        return reports
 
     async def async_publish_dp(
         self, device_id: str, dp_id: int, value: Any

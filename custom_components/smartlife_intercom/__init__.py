@@ -12,7 +12,7 @@ from .coordinator import SmartLifeIntercomConfigEntry, SmartLifeIntercomCoordina
 
 LOGGER = logging.getLogger(__name__)
 
-PLATFORMS = (Platform.BUTTON, Platform.CAMERA)
+PLATFORMS = (Platform.BUTTON, Platform.CAMERA, Platform.EVENT)
 
 
 async def async_setup_entry(

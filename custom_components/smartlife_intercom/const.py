@@ -28,3 +28,16 @@ CAMERA_PACKAGE: Final = "com.tuya.smartlife"
 LOCK_DOOR: Final = 148
 LOCK_GATE: Final = 232
 LOCK_DPS: Final = frozenset((LOCK_DOOR, LOCK_GATE))
+
+# The monitor reports a lock DP back (false) within a second of getting a
+# write, call or not; that report is the only acknowledgement. It shows up in
+# Smart Life's device log ~2 s later.
+ACK_POLL_SECONDS: Final = 2
+ACK_TIMEOUT_SECONDS: Final = 15
+# Reports this close to a press count as its acknowledgement (clock skew)
+ACK_SKEW_SECONDS: Final = 2
+DP_LOG_SPACING_SECONDS: Final = 1.5
+
+EVENT_RECEIVED: Final = "received"
+EVENT_NOT_RECEIVED: Final = "not_received"
+EVENT_EXTERNAL: Final = "external"

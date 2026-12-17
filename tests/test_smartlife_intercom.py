@@ -2,6 +2,8 @@ import asyncio
 import os
 import struct
 import sys
+import time
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, PropertyMock, call, patch
 
 import pytest
@@ -14,6 +16,7 @@ from conftest import CONFIG
 
 sys.path.insert(0, str(CONFIG))
 
+from custom_components.smartlife_intercom import coordinator as coordinator_module
 from custom_components.smartlife_intercom.api import (
     SmartLifeApi,
     SmartLifeError,
@@ -37,6 +40,9 @@ from custom_components.smartlife_intercom.const import (
 )
 from custom_components.smartlife_intercom.rtsp import PcmToMuLaw, relay_from_bridge
 
+# The real one; the dp_log fixture patches the class
+GET_DP_LOG = SmartLifeApi.async_get_dp_log
+
 DEVICE_ID = "bf00000000000000000000"
 DEVICE = {
     "devId": DEVICE_ID,
@@ -53,6 +59,15 @@ DEVICE_SCHEMA_STRING = {
     **DEVICE,
     "schema": '[{"id":148,"code":"accessory_lock"},{"id":232,"code":"accessory_lock2"}]',
 }
+
+
+@pytest.fixture(autouse=True)
+def dp_log():
+    """Smart Life's DP log; empty unless a test fills it."""
+    with patch.object(
+        SmartLifeApi, "async_get_dp_log", new=AsyncMock(return_value=[])
+    ) as log:
+        yield log
 
 
 @pytest.fixture(autouse=True)
@@ -338,6 +353,150 @@ async def test_button_surfaces_cloud_failure(hass: HomeAssistant) -> None:
                 {"entity_id": "button.intercom_open_door"},
                 blocking=True,
             )
+
+
+async def test_api_reads_dp_log() -> None:
+    api = SmartLifeApi(AsyncMock(), "user@example.com", "380", sid="session")
+    api._async_request = AsyncMock(
+        return_value={
+            "dps": [
+                {"dpId": 148, "timeStamp": 1797534505, "value": "false"},
+                {"dpId": 232, "timeStr": "no time"},
+            ]
+        }
+    )
+
+    assert await GET_DP_LOG(api, DEVICE_ID, {232, 148}) == [(148, 1797534505)]
+    api._async_request.assert_awaited_once_with(
+        "tuya.m.smart.operate.all.log",
+        {
+            "devId": DEVICE_ID,
+            "dpIds": "148,232",
+            "offset": 0,
+            "limit": 20,
+            "startTime": "",
+            "endTime": "",
+            "sortType": "DESC",
+        },
+    )
+
+
+def _lock_entry(hass: HomeAssistant) -> MockConfigEntry:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=DEVICE_ID,
+        data={
+            "email": "user@example.com",
+            CONF_COUNTRY_CODE: "380",
+            CONF_SID: "session",
+            CONF_ENDPOINT: "https://a1.tuyaeu.com/api.json",
+            CONF_DEVICE_ID: DEVICE_ID,
+            CONF_DEVICE_NAME: "Intercom",
+        },
+    )
+    entry.add_to_hass(hass)
+    return entry
+
+
+async def _press_door(hass: HomeAssistant) -> None:
+    await hass.services.async_call(
+        "button", "press", {"entity_id": "button.intercom_open_door"}, blocking=True
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+async def test_press_acknowledged_by_the_monitor(
+    hass: HomeAssistant, dp_log: AsyncMock
+) -> None:
+    entry = _lock_entry(hass)
+    with (
+        patch.object(
+            SmartLifeApi, "async_get_device", new=AsyncMock(return_value=DEVICE)
+        ),
+        patch.object(SmartLifeApi, "async_publish_dp", new=AsyncMock()),
+        patch.object(coordinator_module, "ACK_POLL_SECONDS", 0),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        reported = int(time.time()) + 1
+        # The gate report is someone else's; the door one answers the press
+        dp_log.return_value = [(LOCK_DOOR, reported), (LOCK_GATE, reported)]
+        await _press_door(hass)
+
+    door = hass.states.get("event.intercom_door")
+    assert door.attributes["event_type"] == "received"
+    assert door.attributes["reported_at"] == datetime.fromtimestamp(
+        reported, UTC
+    ).isoformat()
+    assert door.attributes["pressed_at"] is not None
+    gate = hass.states.get("event.intercom_gate")
+    assert gate.attributes["event_type"] == "external"
+    assert gate.attributes["pressed_at"] is None
+
+
+async def test_press_the_monitor_never_reports(
+    hass: HomeAssistant, dp_log: AsyncMock
+) -> None:
+    entry = _lock_entry(hass)
+    with (
+        patch.object(
+            SmartLifeApi, "async_get_device", new=AsyncMock(return_value=DEVICE)
+        ),
+        patch.object(SmartLifeApi, "async_publish_dp", new=AsyncMock()),
+        patch.object(coordinator_module, "ACK_POLL_SECONDS", 0),
+        patch.object(coordinator_module, "ACK_TIMEOUT_SECONDS", 0.05),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        await _press_door(hass)
+
+    door = hass.states.get("event.intercom_door")
+    assert door.attributes["event_type"] == "not_received"
+    assert door.attributes["reported_at"] is None
+    assert dp_log.await_count >= 2
+
+
+async def test_only_new_reports_fire(
+    hass: HomeAssistant, dp_log: AsyncMock
+) -> None:
+    entry = _lock_entry(hass)
+    old = int(time.time()) - 60
+    dp_log.return_value = [(LOCK_DOOR, old)]
+    with patch.object(
+        SmartLifeApi, "async_get_device", new=AsyncMock(return_value=DEVICE)
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        assert hass.states.get("event.intercom_door").state == "unknown"
+
+        # Opened from the monitor's screen; read at the next refresh
+        new = int(time.time()) + 1
+        dp_log.return_value = [(LOCK_DOOR, new), (LOCK_DOOR, old)]
+        await entry.runtime_data.async_refresh()
+        await hass.async_block_till_done()
+        door = hass.states.get("event.intercom_door")
+        assert door.attributes["event_type"] == "external"
+        fired = door.state
+
+        # The same report again changes nothing
+        await entry.runtime_data.async_refresh()
+        await hass.async_block_till_done()
+        assert hass.states.get("event.intercom_door").state == fired
+
+
+async def test_dp_log_failure_keeps_the_intercom_up(
+    hass: HomeAssistant, dp_log: AsyncMock
+) -> None:
+    entry = _lock_entry(hass)
+    dp_log.side_effect = SmartLifeError("request frequency limit error!")
+    with patch.object(
+        SmartLifeApi, "async_get_device", new=AsyncMock(return_value=DEVICE)
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert hass.states.get("button.intercom_open_door").state != "unavailable"
+    assert hass.states.get("event.intercom_door").state == "unknown"
 
 
 async def test_camera_entity_uses_loopback_rtsp(hass: HomeAssistant) -> None:
