@@ -1,0 +1,63 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect Smart Life Intercom",
+        "description": "Smart Life will send a one-time code by email.",
+        "data": {
+          "email": "Email",
+          "country_code": "Country calling code"
+        }
+      },
+      "otp": {
+        "title": "Enter Smart Life code",
+        "description": "Enter the one-time code sent to {email}.",
+        "data": {
+          "otp": "One-time code"
+        }
+      },
+      "device": {
+        "title": "Choose intercom",
+        "data": {
+          "device_id": "Intercom"
+        }
+      },
+      "reconfigure": {
+        "title": "Refresh Smart Life camera session",
+        "description": "Smart Life will send a one-time code by email.",
+        "data": {
+          "email": "Email",
+          "country_code": "Country calling code"
+        }
+      },
+      "reauth_failed": {
+        "title": "Smart Life is unavailable",
+        "description": "The one-time code could not be sent. Try again later."
+      }
+    },
+    "error": {
+      "cannot_connect": "Cannot reach Smart Life.",
+      "invalid_otp": "The code is invalid or expired.",
+      "no_devices": "No intercom with Door and Gate controls was found."
+    },
+    "abort": {
+      "already_configured": "This intercom is already configured.",
+      "reauth_successful": "Smart Life was re-authenticated."
+    }
+  },
+  "exceptions": {
+    "auth_failed": {
+      "message": "Smart Life authentication expired. Re-authenticate the integration."
+    },
+    "open_failed": {
+      "message": "Could not send the open command: {error}"
+    }
+  },
+  "entity": {
+    "camera": {
+      "live": {
+        "name": "Live"
+      }
+    }
+  }
+}
