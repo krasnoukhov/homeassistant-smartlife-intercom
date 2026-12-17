@@ -17,6 +17,7 @@ DEFAULT_COUNTRY_CODE: Final = "380"
 DEFAULT_ENDPOINT: Final = "https://a1.tuyaeu.com/api.json"
 UPDATE_INTERVAL_SECONDS: Final = 60
 CAMERA_PORT: Final = 8556
+CAMERA_PROXY_PORT: Final = 8557
 CAMERA_PHONE_DEVICE_ID: Final = "a" * 44
 CAMERA_CHANNEL_KEY: Final = "071d81fa"
 CAMERA_PACKAGE: Final = "com.tuya.smartlife"

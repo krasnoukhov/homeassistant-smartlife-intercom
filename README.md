@@ -119,9 +119,10 @@ request:
 3. The monitor reports HEVC/H.265 video and PCMU audio capability.
 4. The bridge accepts RTP from the camera's Smart Life data channel and
    forwards it over RTSP.
-5. The RTSP server listens only on `127.0.0.1:8556`; no LAN or Internet
-   listener is created.
-6. Home Assistant's Stream integration remuxes that source to LL-HLS fMP4 for
+5. The bridge's RTSP server listens only on `127.0.0.1:8556`. A small TCP
+   proxy listens on the HA container's unpublished port `8557` so Supervisor
+   add-ons can reach it; the port is not forwarded from the host or LAN.
+6. Home Assistant's Stream integration remuxes the loopback source to LL-HLS fMP4 for
    the frontend.
 
 The bridge also records the camera codec skill before generating SDP and
@@ -151,7 +152,9 @@ executable can be started.
 
 ## Security and behavior
 
-- The RTSP listener binds only to `127.0.0.1:8556`.
+- The bridge RTSP listener binds only to `127.0.0.1:8556`. The add-on-facing
+  TCP proxy uses `8557` inside the Home Assistant container; the port is not
+  published to the host or LAN.
 - Smart Life SID/ecode/partner credentials remain in the HA config entry.
 - Camera startup is local; Smart Life cloud/P2P is used for the media session.
 - Setup and coordinator refreshes never activate either relay.
