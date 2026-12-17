@@ -16,6 +16,7 @@ from .const import (
     CAMERA_PACKAGE,
     CAMERA_PHONE_DEVICE_ID,
     CAMERA_PORT,
+    CAMERA_PROXY_PORT,
     CONF_DEVICE_ID,
     CONF_DEVICE_NAME,
     CONF_ECODE,
@@ -44,6 +45,8 @@ class CameraBridge:
         self.entry = entry
         self._process: asyncio.subprocess.Process | None = None
         self._monitor: asyncio.Task | None = None
+        self._proxy_server: asyncio.AbstractServer | None = None
+        self._proxy_tasks: set[asyncio.Task] = set()
         self._start_lock = asyncio.Lock()
         self._log_path: Path | None = None
 
@@ -159,6 +162,11 @@ class CameraBridge:
                     self._async_monitor(process),
                     "smartlife_intercom camera bridge monitor",
                 )
+                try:
+                    await self._async_start_proxy()
+                except CameraBridgeError:
+                    await self.async_stop()
+                    raise
                 return True
             await self.async_stop()
             return False
@@ -166,6 +174,15 @@ class CameraBridge:
     async def async_stop(self) -> None:
         process = self._process
         self._process = None
+        if self._proxy_server is not None:
+            proxy_server = self._proxy_server
+            self._proxy_server = None
+            proxy_server.close()
+            await proxy_server.wait_closed()
+        for task in tuple(self._proxy_tasks):
+            task.cancel()
+        if self._proxy_tasks:
+            await asyncio.gather(*self._proxy_tasks, return_exceptions=True)
         if self._monitor is not None:
             monitor = self._monitor
             self._monitor = None
@@ -179,6 +196,56 @@ class CameraBridge:
         except TimeoutError:
             process.kill()
             await process.wait()
+
+    async def _async_start_proxy(self) -> None:
+        if self._proxy_server is not None:
+            return
+        try:
+            self._proxy_server = await asyncio.start_server(
+                self._async_proxy_connection,
+                "0.0.0.0",
+                CAMERA_PROXY_PORT,
+            )
+        except OSError as err:
+            raise CameraBridgeError(
+                f"Could not start internal RTSP proxy: {err}"
+            ) from err
+        LOGGER.info(
+            "Smart Life intercom RTSP proxy listening on container port %s",
+            CAMERA_PROXY_PORT,
+        )
+
+    async def _async_proxy_connection(
+        self,
+        client_reader: asyncio.StreamReader,
+        client_writer: asyncio.StreamWriter,
+    ) -> None:
+        task = asyncio.current_task()
+        if task is not None:
+            self._proxy_tasks.add(task)
+        upstream_writer: asyncio.StreamWriter | None = None
+        try:
+            upstream_reader, upstream_writer = await asyncio.open_connection(
+                "127.0.0.1", CAMERA_PORT
+            )
+            await asyncio.gather(
+                _relay_stream(client_reader, upstream_writer),
+                _relay_stream(upstream_reader, client_writer),
+            )
+        except asyncio.CancelledError:
+            raise
+        except OSError as err:
+            LOGGER.warning("Smart Life intercom RTSP proxy connection failed: %s", err)
+        finally:
+            client_writer.close()
+            if upstream_writer is not None:
+                upstream_writer.close()
+            close_tasks = [client_writer.wait_closed()]
+            if upstream_writer is not None:
+                close_tasks.append(upstream_writer.wait_closed())
+            await asyncio.gather(*close_tasks, return_exceptions=True)
+            if task is not None:
+                self._proxy_tasks.discard(task)
 
     async def _async_monitor(
         self, process: asyncio.subprocess.Process
@@ -196,3 +263,11 @@ class CameraBridge:
 def _prepare_work_dir(work_dir: Path) -> None:
     work_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
     os.chmod(work_dir, 0o700)
+
+
+async def _relay_stream(
+    reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+) -> None:
+    while data := await reader.read(64 * 1024):
+        writer.write(data)
+        await writer.drain()

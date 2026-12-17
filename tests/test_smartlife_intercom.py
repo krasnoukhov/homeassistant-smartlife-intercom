@@ -19,6 +19,7 @@ from custom_components.smartlife_intercom.api import (
 from custom_components.smartlife_intercom.bridge import CameraBridge
 from custom_components.smartlife_intercom.const import (
     CAMERA_PORT,
+    CAMERA_PROXY_PORT,
     CONF_COUNTRY_CODE,
     CONF_DEVICE_ID,
     CONF_DEVICE_NAME,
@@ -379,3 +380,36 @@ async def test_camera_entity_uses_loopback_rtsp(hass: HomeAssistant) -> None:
     assert entry.runtime_data.bridge.stream_source == (
         f"rtsp://127.0.0.1:{CAMERA_PORT}/Intercom?rtsp_transport=tcp"
     )
+
+
+async def test_camera_bridge_opens_internal_rtsp_proxy(
+    hass: HomeAssistant,
+) -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=DEVICE_ID,
+        data={
+            "email": "user@example.com",
+            CONF_COUNTRY_CODE: "380",
+            CONF_SID: "session",
+            CONF_ECODE: "ecode",
+            CONF_PARTNER_IDENTITY: "partner",
+            CONF_ENDPOINT: "https://a1.tuyaeu.com/api.json",
+            CONF_DEVICE_ID: DEVICE_ID,
+            CONF_DEVICE_NAME: "Intercom",
+        },
+    )
+    bridge = CameraBridge(hass, entry)
+    server = AsyncMock()
+    with patch(
+        "custom_components.smartlife_intercom.bridge.asyncio.start_server",
+        new=AsyncMock(return_value=server),
+    ) as start_server:
+        await bridge._async_start_proxy()
+
+    start_server.assert_awaited_once_with(
+        bridge._async_proxy_connection,
+        "0.0.0.0",
+        CAMERA_PROXY_PORT,
+    )
+    assert bridge._proxy_server is server
