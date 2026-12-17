@@ -16,6 +16,7 @@ from .const import (
     CAMERA_PACKAGE,
     CAMERA_PHONE_DEVICE_ID,
     CAMERA_PORT,
+    CAMERA_PROXY_HOST,
     CAMERA_PROXY_PORT,
     CONF_DEVICE_ID,
     CONF_DEVICE_NAME,
@@ -203,7 +204,7 @@ class CameraBridge:
         try:
             self._proxy_server = await asyncio.start_server(
                 self._async_proxy_connection,
-                "0.0.0.0",
+                CAMERA_PROXY_HOST,
                 CAMERA_PROXY_PORT,
             )
         except OSError as err:
@@ -211,7 +212,8 @@ class CameraBridge:
                 f"Could not start internal RTSP proxy: {err}"
             ) from err
         LOGGER.info(
-            "Smart Life intercom RTSP proxy listening on container port %s",
+            "Smart Life intercom RTSP proxy listening on %s:%s",
+            CAMERA_PROXY_HOST,
             CAMERA_PROXY_PORT,
         )
 

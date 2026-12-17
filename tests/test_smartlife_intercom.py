@@ -19,6 +19,7 @@ from custom_components.smartlife_intercom.api import (
 from custom_components.smartlife_intercom.bridge import CameraBridge
 from custom_components.smartlife_intercom.const import (
     CAMERA_PORT,
+    CAMERA_PROXY_HOST,
     CAMERA_PROXY_PORT,
     CONF_COUNTRY_CODE,
     CONF_DEVICE_ID,
@@ -409,7 +410,7 @@ async def test_camera_bridge_opens_internal_rtsp_proxy(
 
     start_server.assert_awaited_once_with(
         bridge._async_proxy_connection,
-        "0.0.0.0",
+        CAMERA_PROXY_HOST,
         CAMERA_PROXY_PORT,
     )
     assert bridge._proxy_server is server
