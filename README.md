@@ -1,16 +1,140 @@
 # Smart Life Intercom for Home Assistant
 
-Private Home Assistant custom integration for the ABLE Diamond WF-FHD
-intercom used through Tuya Smart Life.
+Home Assistant custom integration for the ABLE Diamond WF-FHD intercom used
+through Tuya Smart Life.
 
 The official Tuya integration exposes the camera and ring events but not the
-monitor's hidden entrance relays. This integration adds:
+monitor's hidden entrance relays. It also cannot use the monitor's Smart Life
+P2P camera stream through Home Assistant. This integration adds:
 
 - OTP-based Smart Life login and reauthentication
-- `Open door` and `Open gate` button entities for the private lock DPs
+- button entities for the two private relay DPs
 - a local live camera entity using Smart Life's WebRTC/P2P path
 - a bundled Linux AMD64 bridge that exposes RTSP only on `127.0.0.1`
 - Home Assistant HLS output with HEVC video and PCMU audio
+
+> [!NOTE]
+> This is a private custom integration, not an official Tuya or Home Assistant
+> integration. It uses the Smart Life mobile API and P2P protocol, which are
+> private, undocumented, and subject to change.
+
+## How it works
+
+```mermaid
+flowchart LR
+    U[Home Assistant user] -->|OTP + email| F[Config flow]
+    F -->|mobile API login| SL[Smart Life cloud]
+    SL -->|SID, ecode, partner identity| HA[SmartLifeApi]
+
+    HA -->|poll device every 60 s| SL
+    HA -->|button DP 148 or 232| SL
+    SL -->|cloud command| M[Intercom monitor]
+
+    C[HA camera entity] -->|request stream| B[CameraBridge]
+    B -->|launch bundled binary| W[Avent WebRTC bridge]
+    W -->|Smart Life WebRTC/P2P signalling| SL
+    SL -->|ICE/MQTT signalling| M
+    M -->|HEVC + audio over data channel| W
+    W -->|RTSP on 127.0.0.1:8556| S[HA Stream integration]
+    S -->|LL-HLS fMP4| U
+```
+
+### 1. Authentication and discovery
+
+[`SmartLifeIntercomConfigFlow`](custom_components/smartlife_intercom/config_flow.py)
+implements the Home Assistant config flow:
+
+1. The user enters an email address and country calling code.
+2. Smart Life sends an email OTP through
+   `thing.m.user.email.code.send`.
+3. The OTP is exchanged for a mobile session through
+   `thing.m.user.email.code.login`.
+4. The resulting `sid`, `ecode`, `partnerIdentity`, and mobile API endpoint are
+   stored in the Home Assistant config entry.
+5. The flow lists homes and devices, selects an ABLE Diamond WF-FHD monitor,
+   reads its private schema, and verifies that DPs 148 and 232 exist.
+
+No Smart Life password is stored. Reconfigure and reauthentication use the
+same OTP flow.
+
+The request signing and discovery implementation is in
+[`SmartLifeApi`](custom_components/smartlife_intercom/api.py). Requests use
+the Smart Life app protocol (`smart_life`, app version `3.8.5`): parameters
+are sorted, `postData` is hashed, and the message is signed with HMAC-SHA256.
+The mobile app credentials in the source are protocol identifiers; they are
+not a user's session credentials.
+
+### 2. Device polling
+
+[`SmartLifeIntercomCoordinator`](custom_components/smartlife_intercom/coordinator.py)
+polls `tuya.m.device.get` every 60 seconds. The response drives entity
+availability, reports the firmware version, and verifies that the lock DPs
+are still present. A failed session starts Home Assistant's reauthentication
+flow.
+
+### 3. Entrance controls
+
+The monitor exposes two relay DPs that are absent from the normal public HA
+device specification:
+
+| DP | Smart Life code | Purpose |
+| --- | --- | --- |
+| `148` | `accessory_lock` | Main entrance relay |
+| `232` | `accessory_lock2` | Secondary/test relay |
+
+[`SmartLifeIntercomButton`](custom_components/smartlife_intercom/button.py)
+publishes exactly one value with
+`thing.m.device.dp.publish` v2:
+
+```json
+{
+  "devId": "<intercom device id>",
+  "gwId": "<intercom device id>",
+  "dps": "{\"148\":true}",
+  "reason": "offline_device"
+}
+```
+
+The request also includes the Smart Life home `gid`. The `dps` field must be a
+JSON-encoded string, not an object. Those details are significant: omitting
+`gwId`, using an object for `dps`, or using the older endpoint causes
+Smart Life to reject or ignore the command.
+
+Setup, discovery, and polling never send a relay command. Only pressing a
+button calls the publish path. In the current installation, DP 148 controls
+the apartment complex ground-floor entrance and works while an intercom
+connection is active; DP 232 clicks an otherwise unused relay and is kept for
+testing.
+
+### 4. Live camera
+
+[`SmartLifeIntercomCamera`](custom_components/smartlife_intercom/camera.py)
+is a Home Assistant `Camera` entity with stream support. On the first stream
+request:
+
+1. [`CameraBridge`](custom_components/smartlife_intercom/bridge.py) starts
+   the bundled `avent-webrtc-bridge-linux-amd64` executable.
+2. The bridge authenticates with the saved Smart Life session and negotiates a
+   WebRTC/P2P media session with the monitor.
+3. The monitor reports HEVC/H.265 video and PCMU audio capability.
+4. The bridge accepts RTP from the camera's Smart Life data channel and
+   forwards it over RTSP.
+5. The RTSP server listens only on `127.0.0.1:8556`; no LAN or Internet
+   listener is created.
+6. Home Assistant's Stream integration remuxes that source to LL-HLS fMP4 for
+   the frontend.
+
+The bridge also records the camera codec skill before generating SDP and
+normalizes RTP payload type 95 from the camera to payload type 96 advertised
+by RTSP. Without those mappings, Home Assistant receives packets but cannot
+demux the HEVC stream.
+
+The bridge starts on demand and is supervised by the integration. Its private
+work directory and log are under:
+
+```text
+/config/.storage/smartlife_intercom_camera/<config entry id>/
+```
 
 ## Installation
 
@@ -33,16 +157,32 @@ executable can be started.
 - Setup and coordinator refreshes never activate either relay.
 - A button press publishes exactly one DP command: `148` for Door or `232`
   for Gate.
+- The bridge accepts no public connection and does not expose an
+  unauthenticated LAN stream.
+- The monitor's Smart Life cloud/P2P service is still required; this is not a
+  direct LAN integration.
 - The Door relay requires an active intercom media connection in the current
   hardware setup.
 
 The Gate output is retained for hardware testing; it may not be connected to a
 physical lock.
 
+## Limitations
+
+- The integration relies on reverse-engineered Smart Life mobile API/P2P
+  behavior and can break if Tuya changes it.
+- The camera bridge binary is Linux AMD64 only.
+- The current integration targets the ABLE Diamond WF-FHD product ID.
+- Live video requires an Internet/P2P session even though the RTSP output is
+  local.
+- Smart Life reports no reliable physical confirmation for a relay; successful
+  delivery means the cloud accepted the command, not that a connected lock
+  mechanically opened.
+- DP 148 currently requires an active intercom media connection.
+
 ## Development
 
-The integration and tests are copied from the deployed Home Assistant setup.
-Run the focused tests in the HA test environment:
+Run the focused tests in the Home Assistant test environment:
 
 ```bash
 /config/tools/ha_tests.sh test_smartlife_intercom.py
@@ -51,9 +191,44 @@ Run the focused tests in the HA test environment:
 All code changes to `main` must go through a pull request. Do not commit config
 entries, OTP values, SID/ecode data, or real device IDs.
 
+The test suite covers OTP/configure/reconfigure flows, private-schema
+discovery, exact DP request shape, button failures, and loopback RTSP source
+selection.
+
 ## Third-party software
 
-The bundled WebRTC bridge is derived from `thekoma/aventproxy` at commit
-`3563d6f4b69ddbb65045ac9d34116a2c8cd83ce7`. See
-`custom_components/smartlife_intercom/THIRD_PARTY_NOTICES.txt`.
+The bundled WebRTC bridge is derived from
+[`thekoma/aventproxy`](https://github.com/thekoma/aventproxy) at
+[`3563d6f4b69ddbb65045ac9d34116a2c8cd83ce7`](https://github.com/thekoma/aventproxy/commit/3563d6f4b69ddbb65045ac9d34116a2c8cd83ce7).
+See
+[`THIRD_PARTY_NOTICES.txt`](custom_components/smartlife_intercom/THIRD_PARTY_NOTICES.txt)
+for the bundled MIT notice and local changes.
+
+## References
+
+### Implementation
+
+- [Home Assistant setup and unload](custom_components/smartlife_intercom/__init__.py)
+- [Smart Life API client and request signing](custom_components/smartlife_intercom/api.py)
+- [OTP config flow](custom_components/smartlife_intercom/config_flow.py)
+- [Device coordinator](custom_components/smartlife_intercom/coordinator.py)
+- [Relay button entities](custom_components/smartlife_intercom/button.py)
+- [Camera entity](custom_components/smartlife_intercom/camera.py)
+- [Bridge process lifecycle](custom_components/smartlife_intercom/bridge.py)
+- [Focused tests](tests/test_smartlife_intercom.py)
+- [Third-party notices](custom_components/smartlife_intercom/THIRD_PARTY_NOTICES.txt)
+
+### Protocol and platform documentation
+
+- [Home Assistant custom integrations](https://contributors.home-assistant.io/core/integrations/create/)
+- [Home Assistant config entries](https://contributors.home-assistant.io/core/integrations/config-entries/)
+- [Home Assistant camera entity](https://contributors.home-assistant.io/core/entities/camera/)
+- [Home Assistant Stream integration](https://www.home-assistant.io/integrations/stream/)
+- [Avent proxy project](https://github.com/thekoma/aventproxy)
+- [`xtend_tuya` issue #1121: hidden lock DPs rejected by the sharing API](https://github.com/azerty9971/xtend_tuya/issues/1121)
+
+The Smart Life mobile actions described above are private API behavior
+observed from the live integration. No public Smart Life endpoint reference is
+published; the implementation and tests in this repository are the executable
+reference.
 
