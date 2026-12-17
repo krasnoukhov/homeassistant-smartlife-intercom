@@ -11,7 +11,8 @@ P2P camera stream through Home Assistant. This integration adds:
 - button entities for the two private relay DPs
 - a local live camera entity using Smart Life's WebRTC/P2P path
 - a bundled Linux AMD64 bridge that exposes RTSP only on `127.0.0.1`
-- Home Assistant HLS output with HEVC video and PCMU audio
+- HEVC video and PCMU audio for Home Assistant (WebRTC carries the audio;
+  HLS drops it)
 
 > [!NOTE]
 > This is a private custom integration, not an official Tuya or Home Assistant
@@ -35,8 +36,9 @@ flowchart LR
     W -->|Smart Life WebRTC/P2P signalling| SL
     SL -->|ICE/MQTT signalling| M
     M -->|HEVC + audio over data channel| W
-    W -->|RTSP on 127.0.0.1:8556| S[HA Stream integration]
-    S -->|LL-HLS fMP4| U
+    W -->|RTSP on 127.0.0.1:8558| P[RTSP relay: PCM16 to PCMU]
+    P -->|RTSP on 127.0.0.1:8556| S[HA Stream / go2rtc]
+    S -->|WebRTC or LL-HLS| U
 ```
 
 ### 1. Authentication and discovery
@@ -116,14 +118,21 @@ request:
    the bundled `avent-webrtc-bridge-linux-amd64` executable.
 2. The bridge authenticates with the saved Smart Life session and negotiates a
    WebRTC/P2P media session with the monitor.
-3. The monitor reports HEVC/H.265 video and PCMU audio capability.
+3. The monitor reports HEVC/H.265 video and, in its codec skill, 8 kHz mono
+   16-bit PCM audio (`codecType` 101).
 4. The bridge accepts RTP from the camera's Smart Life data channel and
-   forwards it over RTSP.
-5. The bridge's RTSP server listens only on `127.0.0.1:8556`. A small TCP
-   proxy listens on the HA Supervisor bridge address `172.30.32.1:8557` so
-   add-ons can reach it; the port is not exposed on the LAN interface.
-6. Home Assistant's Stream integration remuxes the loopback source to LL-HLS fMP4 for
-   the frontend.
+   forwards it over RTSP on `127.0.0.1:8558`.
+5. [`relay_from_bridge`](custom_components/smartlife_intercom/rtsp.py)
+   serves that RTSP to clients on `127.0.0.1:8556` (Home Assistant) and on the
+   HA Supervisor bridge address `172.30.32.1:8557` (add-ons); neither is
+   exposed on the LAN interface. The bridge announces its audio as PCMU/8000
+   but forwards the raw PCM16LE with timestamps counted in bytes, which plays
+   as loud noise, so the relay re-encodes each audio packet to G.711 μ-law
+   and restamps it in samples. It handles TCP-interleaved RTP only, which is
+   what `rtsp_transport=tcp` asks for.
+6. Home Assistant's go2rtc passes the PCMU audio to WebRTC players. The Stream
+   integration's LL-HLS fMP4 carries the video only: it keeps AAC or MP3
+   audio, not PCMU.
 
 The bridge also records the camera codec skill before generating SDP and
 normalizes RTP payload type 95 from the camera to payload type 96 advertised
@@ -152,9 +161,10 @@ executable can be started.
 
 ## Security and behavior
 
-- The bridge RTSP listener binds only to `127.0.0.1:8556`. The add-on-facing
-  TCP proxy binds only to `172.30.32.1:8557` on the Supervisor bridge; it is
-  not exposed on the LAN interface.
+- The bridge RTSP listener binds only to `127.0.0.1:8558`, and the relay for
+  Home Assistant only to `127.0.0.1:8556`. The add-on-facing relay binds only
+  to `172.30.32.1:8557` on the Supervisor bridge; it is not exposed on the
+  LAN interface.
 - Smart Life SID/ecode/partner credentials remain in the HA config entry.
 - Camera startup is local; Smart Life cloud/P2P is used for the media session.
 - Setup and coordinator refreshes never activate either relay.
