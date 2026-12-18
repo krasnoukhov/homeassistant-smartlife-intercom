@@ -69,8 +69,15 @@ The request signing and discovery implementation is in
 [`SmartLifeApi`](custom_components/smartlife_intercom/api.py). Requests use
 the Smart Life app protocol (`smart_life`, app version `3.8.5`): parameters
 are sorted, `postData` is hashed, and the message is signed with HMAC-SHA256.
-The mobile app credentials in the source are protocol identifiers; they are
-not a user's session credentials.
+The app key, secrets and certificate hash in
+[`api.py`](custom_components/smartlife_intercom/api.py) identify the public
+Smart Life Android app, not a user, and are not ours. The same values have
+been published for years, for example in
+[ioBroker.tuya](https://github.com/Apollon77/ioBroker.tuya/blob/dc8d799a9f292f573ec03ed994ab96a7ff7326f8/lib/appcloud.js#L51-L54)
+and
+[tuya-uncover](https://github.com/blakadder/tuya-uncover/blob/6f351c4f689d1dc8207ff690e190e261997ffefa/uncover.py#L42-L43).
+[tuya-sign-hacking](https://github.com/nalajcie/tuya-sign-hacking) explains
+how Tuya apps build the signing key from them.
 
 ### 2. Device polling
 
@@ -296,6 +303,7 @@ for its MIT notice and changes.
 - [Home Assistant camera entity](https://contributors.home-assistant.io/core/entities/camera/)
 - [Home Assistant Stream integration](https://www.home-assistant.io/integrations/stream/)
 - [Avent proxy project](https://github.com/thekoma/aventproxy)
+- [`tuya-sign-hacking`: Tuya app request signing](https://github.com/nalajcie/tuya-sign-hacking)
 - [`xtend_tuya` issue #1121: hidden lock DPs rejected by the sharing API](https://github.com/azerty9971/xtend_tuya/issues/1121)
 
 The Smart Life mobile actions described above are private API behavior

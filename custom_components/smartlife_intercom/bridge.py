@@ -19,7 +19,7 @@ from homeassistant.core import CALLBACK_TYPE, HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_call_later
 
-from .api import APP_KEY
+from .api import APP_KEY, SIGNING_KEY
 from .const import (
     BRIDGE_DOWNLOAD_RETRY_SECONDS,
     BRIDGE_RELEASE,
@@ -46,14 +46,6 @@ from .const import (
 from .rtsp import relay_from_bridge
 
 LOGGER = logging.getLogger(__name__)
-
-SIGNING_KEY = (
-    "0F:C3:61:99:9C:C0:C3:5B:A8:AC:A5:7D:AA:55:93:A2:"
-    "0C:F5:57:27:70:2E:A8:5A:D7:B3:22:89:49:F8:88:FE_"
-    "jfg5rs5kkmrj5mxahugvucrsvw43t48x_"
-    "r3me7ghmxjevrvnpemwmhw3fxtacphyg"
-)
-
 
 _ARCHES = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
 
