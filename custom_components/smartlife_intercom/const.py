@@ -34,6 +34,17 @@ CAMERA_PROXY_PORT: Final = 8557
 CAMERA_PHONE_DEVICE_ID: Final = "a" * 44
 CAMERA_CHANNEL_KEY: Final = "071d81fa"
 CAMERA_PACKAGE: Final = "com.tuya.smartlife"
+# Bridge builds from krasnoukhov/aventproxy, branch smartlife-intercom
+BRIDGE_RELEASE: Final = "smartlife-v1"
+BRIDGE_URL: Final = (
+    "https://github.com/krasnoukhov/aventproxy/releases/download/"
+    "{release}/avent-webrtc-bridge-linux-{arch}"
+)
+BRIDGE_SHA256: Final = {
+    "amd64": "496f1ab007ad09f21f74922bbadca2e937b86045584e0907898c0fffea5f143d",
+    "arm64": "47bbd84845f98865f575d326d76e21f86ed30f7e54d06307bc383acd0fd7b181",
+}
+BRIDGE_DOWNLOAD_RETRY_SECONDS: Final = 300
 
 # Writable bool DPs with this code prefix are entrance relays. Smart Life's
 # sharing API hides them, so the official Tuya integration can't use them.
