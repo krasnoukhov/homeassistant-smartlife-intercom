@@ -19,6 +19,7 @@ from .api import (
     SmartLifeApi,
     SmartLifeAuthError,
     SmartLifeError,
+    dp_ids,
     lock_dps,
 )
 from .const import (
@@ -36,6 +37,7 @@ from .const import (
     EVENT_RECEIVED,
     KNOWN_PRODUCTS,
     MANUFACTURER,
+    SD_FORMAT_CODE,
     UPDATE_INTERVAL_SECONDS,
 )
 
@@ -67,6 +69,8 @@ class SmartLifeIntercomCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.bridge: CameraBridge | None = None
         # Lock DP -> name, from the schema
         self.locks: dict[int, str] = {}
+        # DP code -> id, from the schema
+        self.codes: dict[str, int] = {}
         # Log reports up to this time per DP are handled; older ones never fire
         self._since = int(time.time())
         self._handled: dict[int, int] = {}
@@ -91,9 +95,22 @@ class SmartLifeIntercomCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not (locks := lock_dps(device.get("schema"))):
             raise UpdateFailed("Intercom lock controls are missing from Smart Life")
         self.locks = locks
+        self.codes = dp_ids(device.get("schema"))
         # Catches opens from the monitor's screen or the Smart Life app
         await self._async_check_acks()
         return device
+
+    def value(self, code: str) -> Any:
+        """The DP's last reported value, None if the device has no such DP."""
+        if (dp_id := self.codes.get(code)) is None:
+            return None
+        return ((self.data or {}).get("dps") or {}).get(str(dp_id))
+
+    async def async_format_sd(self) -> None:
+        await self.api.async_publish_dp(
+            self.device_id, self.codes[SD_FORMAT_CODE], True
+        )
+        await self.async_request_refresh()
 
     async def async_open(self, dp_id: int) -> None:
         pressed = time.time()

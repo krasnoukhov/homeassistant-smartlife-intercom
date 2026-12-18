@@ -3,12 +3,18 @@
     "button": {
       "open_door": { "default": "mdi:door-open" },
       "open_gate": { "default": "mdi:gate-open" },
-      "open_lock": { "default": "mdi:lock-open-variant" }
+      "open_lock": { "default": "mdi:lock-open-variant" },
+      "format_sd_card": { "default": "mdi:micro-sd" }
     },
     "event": {
       "door": { "default": "mdi:door" },
       "gate": { "default": "mdi:gate" },
       "lock": { "default": "mdi:lock" }
+    },
+    "sensor": {
+      "sd_card": { "default": "mdi:micro-sd" },
+      "sd_capacity": { "default": "mdi:micro-sd" },
+      "sd_free": { "default": "mdi:micro-sd" }
     }
   }
 }

@@ -60,6 +60,9 @@
       },
       "open_lock": {
         "name": "Open lock {number}"
+      },
+      "format_sd_card": {
+        "name": "Format SD card"
       }
     },
     "event": {
@@ -99,6 +102,24 @@
           }
         }
       }
+    },
+    "sensor": {
+      "sd_card": {
+        "name": "SD card",
+        "state": {
+          "normal": "Normal",
+          "abnormal": "Abnormal",
+          "insufficient_space": "Insufficient space",
+          "formatting": "Formatting",
+          "no_card": "No card"
+        }
+      },
+      "sd_capacity": {
+        "name": "SD card capacity"
+      },
+      "sd_free": {
+        "name": "SD card free space"
+      }
     }
   },
   "exceptions": {
@@ -107,6 +128,9 @@
     },
     "open_failed": {
       "message": "Could not send the open command: {error}"
+    },
+    "format_failed": {
+      "message": "Could not send the format command: {error}"
     }
   }
 }

@@ -15,7 +15,7 @@ from .coordinator import SmartLifeIntercomConfigEntry, SmartLifeIntercomCoordina
 
 LOGGER = logging.getLogger(__name__)
 
-PLATFORMS = (Platform.BUTTON, Platform.CAMERA, Platform.EVENT)
+PLATFORMS = (Platform.BUTTON, Platform.CAMERA, Platform.EVENT, Platform.SENSOR)
 
 # 1.1 keyed lock entities by ABLE's names: <dev>_148_open_door, <dev>_148_door_command
 OLD_LOCK_UNIQUE_ID = re.compile(
