@@ -21,7 +21,7 @@ from custom_components.smartlife_intercom.api import (
     SmartLifeApi,
     SmartLifeError,
 )
-from custom_components.smartlife_intercom.bridge import CameraBridge
+from custom_components.smartlife_intercom.bridge import CameraBridge, _relay_to_bridge
 from custom_components.smartlife_intercom.const import (
     CAMERA_BRIDGE_PORT,
     CAMERA_PORT,
@@ -639,3 +639,147 @@ async def test_rtsp_relay_converts_only_audio() -> None:
         + b"$\x00" + struct.pack(">H", len(video)) + video
         + b"$\x02" + struct.pack(">H", len(converted)) + converted
     )
+
+
+async def test_relay_reports_rtp_packets_only() -> None:
+    reply = b"RTSP/1.0 200 OK\r\nCSeq: 2\r\n\r\n"
+    frames = [rtp(96, 1, 0, b"hevc"), bytes([0x80, 200]) + bytes(26), rtp(0, 2, 0, PCM)]
+    reader = asyncio.StreamReader()
+    reader.feed_data(reply + b"".join(
+        b"$\x00" + struct.pack(">H", len(f)) + f for f in frames
+    ))
+    reader.feed_eof()
+    writer = AsyncMock()
+    writer.write = lambda data: None
+    seen = []
+
+    await relay_from_bridge(reader, writer, lambda: seen.append(1))
+
+    assert len(seen) == 2
+
+
+async def test_relay_drops_a_viewer_that_stopped_reading() -> None:
+    video = rtp(96, 1, 0, b"hevc")
+    reader = asyncio.StreamReader()
+    reader.feed_data(b"$\x00" + struct.pack(">H", len(video)) + video)
+    writer = AsyncMock()
+    writer.write = lambda data: None
+
+    async def never() -> None:
+        await asyncio.Event().wait()
+
+    writer.drain = never
+    with patch("custom_components.smartlife_intercom.rtsp.CAMERA_DRAIN_SECONDS", 0.05):
+        await asyncio.wait_for(relay_from_bridge(reader, writer), 1)
+
+
+async def test_relay_to_bridge_reports_play() -> None:
+    reader = asyncio.StreamReader()
+    reader.feed_data(b"DESCRIBE rtsp://127.0.0.1:8556/Intercom RTSP/1.0\r\nCSeq: 1\r\n\r\n")
+    reader.feed_data(b"PLAY rtsp://127.0.0.1:8556/Intercom RTSP/1.0\r\nCSeq: 4\r\n\r\n")
+    reader.feed_eof()
+    writer = AsyncMock()
+    writer.write = lambda data: None
+    plays = []
+
+    await _relay_to_bridge(reader, writer, lambda: plays.append(1))
+
+    assert plays == [1]
+
+
+def watched_bridge(hass: HomeAssistant) -> CameraBridge:
+    entry = MockConfigEntry(domain=DOMAIN, unique_id=DEVICE_ID, data={CONF_DEVICE_NAME: "Intercom"})
+    bridge = CameraBridge(hass, entry)
+    bridge._async_stop_process = AsyncMock()
+    bridge.async_start = AsyncMock(return_value=True)
+    return bridge
+
+
+async def test_watchdog_restarts_a_silent_stream_once_per_backoff(hass: HomeAssistant) -> None:
+    bridge = watched_bridge(hass)
+    with patch.object(CameraBridge, "running", new_callable=PropertyMock, return_value=True):
+        bridge._on_play()
+        bridge._media_due = time.monotonic() - 1
+        await bridge._async_check_media()
+        assert bridge._async_stop_process.await_count == 1
+        assert bridge.async_start.await_count == 1
+        # A fresh start gets its time; a second silence waits out the backoff
+        assert bridge._media_due > time.monotonic() + 5
+        bridge._media_due = time.monotonic() - 1
+        await bridge._async_check_media()
+        assert bridge._async_stop_process.await_count == 1
+
+
+async def test_watchdog_loop_survives_an_eager_start(hass: HomeAssistant) -> None:
+    bridge = watched_bridge(hass)
+    checked = asyncio.Event()
+    bridge._async_check_media = AsyncMock(side_effect=checked.set)
+    # As in async_start: HA runs the task's first step before the assignment
+    bridge._watchdog = hass.async_create_background_task(bridge._async_watchdog(), "test")
+    await asyncio.wait_for(checked.wait(), 3)
+    task, bridge._watchdog = bridge._watchdog, None
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_watchdog_leaves_a_flowing_or_unwatched_stream(hass: HomeAssistant) -> None:
+    bridge = watched_bridge(hass)
+    with patch.object(CameraBridge, "running", new_callable=PropertyMock, return_value=True):
+        bridge._media_due = time.monotonic() - 1
+        await bridge._async_check_media()  # nobody playing
+        bridge._on_play()  # the first viewer gets the start time
+        await bridge._async_check_media()
+        bridge._on_media()
+        await bridge._async_check_media()
+    bridge._async_stop_process.assert_not_awaited()
+
+
+async def test_watchdog_expects_packets_at_once_from_a_reused_session(
+    hass: HomeAssistant,
+) -> None:
+    bridge = watched_bridge(hass)
+    bridge._on_play()
+    bridge._on_media()
+    bridge._viewers = 0  # the viewer left; the bridge keeps the session
+    bridge._on_play()
+    assert bridge._media_due < time.monotonic() + 5
+    bridge._viewers = 0
+    bridge._last_media -= 31  # past the grace: a new session gets its time
+    bridge._on_play()
+    assert bridge._media_due > time.monotonic() + 5
+
+
+async def test_proxy_counts_the_viewer_and_drops_it_with_the_bridge(
+    hass: HomeAssistant, socket_enabled: None
+) -> None:
+    async def fake_bridge(reader, writer):
+        await reader.readuntil(b"\r\n\r\n")  # PLAY
+        packet = rtp(96, 1, 0, b"hevc")
+        writer.write(b"RTSP/1.0 200 OK\r\nCSeq: 1\r\n\r\n$\x00" + struct.pack(">H", len(packet)) + packet)
+        await writer.drain()
+        await asyncio.sleep(0.2)
+        writer.close()  # the bridge goes away, as on a restart
+
+    upstream = await asyncio.start_server(fake_bridge, "127.0.0.1", 0)
+    bridge = watched_bridge(hass)
+    proxy = await asyncio.start_server(bridge._async_proxy_connection, "127.0.0.1", 0)
+    bridge._ready.set()
+    with patch(
+        "custom_components.smartlife_intercom.bridge.CAMERA_BRIDGE_PORT",
+        upstream.sockets[0].getsockname()[1],
+    ):
+        reader, writer = await asyncio.open_connection(
+            "127.0.0.1", proxy.sockets[0].getsockname()[1]
+        )
+        writer.write(b"PLAY rtsp://127.0.0.1:8556/Intercom RTSP/1.0\r\nCSeq: 1\r\n\r\n")
+        await writer.drain()
+        await reader.readuntil(b"\r\n\r\n")
+        assert bridge._viewers == 1
+        assert bridge._media_due > time.monotonic() + 2
+        # The client sees the end at once instead of waiting on a dead stream
+        assert await asyncio.wait_for(reader.read(), 2) == b"$\x00\x00\x10" + rtp(96, 1, 0, b"hevc")
+        await asyncio.sleep(0.05)
+        assert bridge._viewers == 0
+    writer.close()
+    proxy.close()
+    upstream.close()

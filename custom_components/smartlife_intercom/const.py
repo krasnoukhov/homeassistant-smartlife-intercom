@@ -19,6 +19,16 @@ UPDATE_INTERVAL_SECONDS: Final = 60
 CAMERA_PORT: Final = 8556
 # The bridge binary itself; clients use CAMERA_PORT, which fixes its audio
 CAMERA_BRIDGE_PORT: Final = 8558
+# Watchdog: a playing stream with no packet for this long is restarted (a new
+# cloud session gets CAMERA_START_SECONDS), at most once per backoff
+CAMERA_STALL_SECONDS: Final = 4
+CAMERA_START_SECONDS: Final = 10
+# The bridge keeps a session this long after its last client leaves
+CAMERA_GRACE_SECONDS: Final = 30
+# The relay drops a viewer that takes no data this long; below
+# CAMERA_STALL_SECONDS so the watchdog doesn't restart the camera for it
+CAMERA_DRAIN_SECONDS: Final = 3
+CAMERA_RESTART_BACKOFF_SECONDS: Final = 30
 CAMERA_PROXY_HOST: Final = "172.30.32.1"
 CAMERA_PROXY_PORT: Final = 8557
 CAMERA_PHONE_DEVICE_ID: Final = "a" * 44

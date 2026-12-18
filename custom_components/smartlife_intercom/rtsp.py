@@ -10,6 +10,9 @@ from __future__ import annotations
 import asyncio
 import sys
 from array import array
+from collections.abc import Callable
+
+from .const import CAMERA_DRAIN_SECONDS
 
 PCMU_PAYLOAD_TYPE = 0
 
@@ -71,12 +74,15 @@ class PcmToMuLaw:
 
 
 async def relay_from_bridge(
-    reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+    on_media: Callable[[], None] | None = None,
 ) -> None:
     """Relays RTSP replies as they are and interleaved RTP with fixed audio.
 
     Only TCP-interleaved RTP passes through here; that is what HA and the
-    add-ons ask for (`rtsp_transport=tcp`).
+    add-ons ask for (`rtsp_transport=tcp`). on_media is called for each RTP
+    (not RTCP) packet.
     """
     audio = PcmToMuLaw()
     try:
@@ -85,7 +91,10 @@ async def relay_from_bridge(
             if marker == b"$":
                 header = await reader.readexactly(3)
                 size = int.from_bytes(header[1:], "big")
-                packet = audio.convert(await reader.readexactly(size))
+                packet = await reader.readexactly(size)
+                if on_media and size > 1 and not 72 <= packet[1] & 0x7F <= 76:
+                    on_media()
+                packet = audio.convert(packet)
                 writer.write(
                     b"$" + header[:1] + len(packet).to_bytes(2, "big") + packet
                 )
@@ -93,8 +102,8 @@ async def relay_from_bridge(
                 head = marker + await reader.readuntil(b"\r\n\r\n")
                 body = await reader.readexactly(_content_length(head))
                 writer.write(head + body)
-            await writer.drain()
-    except (asyncio.IncompleteReadError, asyncio.LimitOverrunError):
+            await asyncio.wait_for(writer.drain(), CAMERA_DRAIN_SECONDS)
+    except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, TimeoutError):
         return
 
 
