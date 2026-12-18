@@ -1,9 +1,10 @@
-The bundled `bin/avent-webrtc-bridge-linux-amd64` is built from
-thekoma/aventproxy at 3563d6f4b69ddbb65045ac9d34116a2c8cd83ce7.
-Local patches bind RTSP to loopback, use Smart Life `ttid` metadata, and omit
-the Tuya-SDK `chKey` from HTTP requests while retaining it for MQTT credentials.
-Additional patches fetch and store the camera codec skill before generating
-SDP and normalize forwarded RTP to the payload type advertised over RTSP.
+The camera bridge the integration downloads into `bin/` is built from
+https://github.com/krasnoukhov/aventproxy/tree/smartlife-intercom, a fork of
+thekoma/aventproxy at 3563d6f4b69ddbb65045ac9d34116a2c8cd83ce7. Its patches
+bind RTSP to loopback, use Smart Life `ttid` and app metadata, omit `chKey`
+from HTTP requests, log in to MQTT with the session id, fetch and store the
+camera codec skill before generating SDP, and normalize forwarded RTP to the
+payload type advertised over RTSP.
 
 MIT License
 

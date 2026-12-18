@@ -14,7 +14,8 @@ P2P camera stream through Home Assistant. This integration adds:
 - event entities that say whether the monitor got each press, and catch opens
   from the monitor's screen or the Smart Life app
 - a local live camera entity using Smart Life's WebRTC/P2P path
-- a bundled Linux AMD64 bridge that exposes RTSP only on `127.0.0.1`
+- a Linux amd64/arm64 bridge, downloaded on first start, that exposes RTSP
+  only on `127.0.0.1`
 - HEVC video and PCMU audio for Home Assistant (WebRTC carries the audio;
   HLS drops it)
 
@@ -37,7 +38,7 @@ flowchart LR
     SL -->|cloud command| M[Intercom monitor]
 
     C[HA camera entity] -->|request stream| B[CameraBridge]
-    B -->|launch bundled binary| W[Avent WebRTC bridge]
+    B -->|download once, launch| W[Avent WebRTC bridge]
     W -->|Smart Life WebRTC/P2P signalling| SL
     SL -->|ICE/MQTT signalling| M
     M -->|HEVC + audio over data channel| W
@@ -151,7 +152,11 @@ is a Home Assistant `Camera` entity with stream support. On the first stream
 request:
 
 1. [`CameraBridge`](custom_components/smartlife_intercom/bridge.py) starts
-   the bundled `avent-webrtc-bridge-linux-amd64` executable.
+   the bridge executable. The first start downloads the build for the host's
+   arch from the pinned
+   [`krasnoukhov/aventproxy`](https://github.com/krasnoukhov/aventproxy/releases)
+   release into `bin/`, checks its SHA-256 and retries every 5 minutes if
+   the download fails.
 2. The bridge authenticates with the saved Smart Life session and negotiates a
    WebRTC/P2P media session with the monitor.
 3. The monitor reports HEVC/H.265 video and, in its codec skill, 8 kHz mono
@@ -208,9 +213,9 @@ Add **Smart Life Intercom**, enter the Smart Life account email and country
 calling code, then complete the emailed OTP flow. Reauthentication is also
 OTP-based; the integration stores no Smart Life password.
 
-The bundled camera bridge is Linux AMD64 only. The integration is intended for
-HA OS or supervised/container installations on x86-64 where the bridge
-executable can be started.
+The camera bridge runs on Linux amd64 and arm64 (HA OS, supervised or
+container). Elsewhere the integration sets up without the camera. The first
+camera start needs access to github.com.
 
 ## Security and behavior
 
@@ -232,7 +237,7 @@ executable can be started.
 
 - The integration relies on reverse-engineered Smart Life mobile API/P2P
   behavior and can break if Tuya changes it.
-- The camera bridge binary is Linux AMD64 only.
+- The camera bridge runs on Linux amd64 and arm64 only.
 - Only the ABLE Diamond WF-FHD is tested. Other monitors with
   `accessory_lock` DPs get buttons and events; the camera relay assumes the
   ABLE's HEVC video and PCM16 audio.
@@ -260,12 +265,14 @@ external opens from the DP log, and loopback RTSP source selection.
 
 ## Third-party software
 
-The bundled WebRTC bridge is derived from
-[`thekoma/aventproxy`](https://github.com/thekoma/aventproxy) at
-[`3563d6f4b69ddbb65045ac9d34116a2c8cd83ce7`](https://github.com/thekoma/aventproxy/commit/3563d6f4b69ddbb65045ac9d34116a2c8cd83ce7).
+The WebRTC bridge is built from the
+[`smartlife-intercom`](https://github.com/krasnoukhov/aventproxy/tree/smartlife-intercom)
+branch of a fork of
+[`thekoma/aventproxy`](https://github.com/thekoma/aventproxy), on top of
+[`3563d6f`](https://github.com/thekoma/aventproxy/commit/3563d6f4b69ddbb65045ac9d34116a2c8cd83ce7).
 See
 [`THIRD_PARTY_NOTICES.txt`](custom_components/smartlife_intercom/THIRD_PARTY_NOTICES.txt)
-for the bundled MIT notice and local changes.
+for its MIT notice and changes.
 
 ## References
 

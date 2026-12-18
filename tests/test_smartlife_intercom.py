@@ -1,11 +1,12 @@
 import asyncio
+import hashlib
 import json
 import os
 import struct
 import sys
 import time
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock, PropertyMock, call, patch
+from unittest.mock import AsyncMock, MagicMock, PropertyMock, call, patch
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -25,8 +26,14 @@ from custom_components.smartlife_intercom.api import (
     SmartLifeError,
     lock_dps,
 )
-from custom_components.smartlife_intercom.bridge import CameraBridge, _relay_to_bridge
+from custom_components.smartlife_intercom import bridge as bridge_module
+from custom_components.smartlife_intercom.bridge import (
+    CameraBridge,
+    _relay_to_bridge,
+    bridge_arch,
+)
 from custom_components.smartlife_intercom.const import (
+    BRIDGE_SHA256,
     CAMERA_BRIDGE_PORT,
     CAMERA_PORT,
     CAMERA_PROXY_HOST,
@@ -734,6 +741,107 @@ async def test_camera_bridge_opens_internal_rtsp_proxy(
     ]
     assert bridge._proxy_servers == [server, server]
     assert CAMERA_BRIDGE_PORT not in (CAMERA_PORT, CAMERA_PROXY_PORT)
+
+
+BRIDGE_BUILD = b"\x7fELF bridge build"
+
+
+class FakeDownload:
+    def __init__(self, data: bytes) -> None:
+        self.data = data
+
+    async def __aenter__(self) -> "FakeDownload":
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+    def raise_for_status(self) -> None:
+        return None
+
+    async def read(self) -> bytes:
+        return self.data
+
+
+def download_bridge(hass: HomeAssistant, tmp_path, served: bytes):
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=DEVICE_ID,
+        data={
+            CONF_SID: "session",
+            CONF_ECODE: "ecode",
+            CONF_PARTNER_IDENTITY: "partner",
+            CONF_DEVICE_NAME: "Intercom",
+        },
+    )
+    bridge = CameraBridge(hass, entry)
+    bridge._arch = "arm64"
+    binary = tmp_path / "bin" / "avent-webrtc-bridge-smartlife-v1-linux-arm64"
+    session = MagicMock()
+    session.get.return_value = FakeDownload(served)
+    patches = (
+        patch.object(CameraBridge, "binary", new_callable=PropertyMock, return_value=binary),
+        patch.object(bridge_module, "async_get_clientsession", return_value=session),
+        patch.dict(BRIDGE_SHA256, {"arm64": hashlib.sha256(BRIDGE_BUILD).hexdigest()}),
+    )
+    return bridge, binary, session, patches
+
+
+async def test_bridge_downloads_the_pinned_build_once(hass: HomeAssistant, tmp_path) -> None:
+    bridge, binary, session, patches = download_bridge(hass, tmp_path, BRIDGE_BUILD)
+    stale = binary.with_name("avent-webrtc-bridge-linux-amd64")
+    stale.parent.mkdir()
+    stale.write_bytes(b"old build")
+    with patches[0], patches[1], patches[2]:
+        assert await bridge._async_ensure_binary()
+        assert await bridge._async_ensure_binary()
+
+    session.get.assert_called_once()
+    assert session.get.call_args.args[0] == (
+        "https://github.com/krasnoukhov/aventproxy/releases/download/"
+        "smartlife-v1/avent-webrtc-bridge-linux-arm64"
+    )
+    assert binary.read_bytes() == BRIDGE_BUILD
+    assert os.access(binary, os.X_OK)
+    assert sorted(path.name for path in binary.parent.iterdir()) == [binary.name]
+
+
+async def test_bridge_download_with_a_bad_checksum_retries_later(
+    hass: HomeAssistant, tmp_path
+) -> None:
+    bridge, binary, _session, patches = download_bridge(hass, tmp_path, b"tampered")
+    with (
+        patches[0],
+        patches[1],
+        patches[2],
+        patch.object(bridge_module, "async_call_later") as call_later,
+    ):
+        assert not await bridge._async_ensure_binary()
+        assert not await bridge._async_ensure_binary()
+        await bridge.async_stop()
+
+    assert not binary.parent.exists()
+    call_later.assert_called_once()
+    call_later.return_value.assert_called_once()  # unscheduled by async_stop
+
+
+@pytest.mark.parametrize(
+    ("platform", "machine", "arch"),
+    [
+        ("linux", "x86_64", "amd64"),
+        ("linux", "aarch64", "arm64"),
+        ("linux", "armv7l", None),
+        ("darwin", "arm64", None),
+    ],
+)
+def test_bridge_arch_has_builds_for_linux_amd64_and_arm64(
+    platform: str, machine: str, arch: str | None
+) -> None:
+    with (
+        patch.object(bridge_module.sys, "platform", platform),
+        patch.object(bridge_module.platform, "machine", return_value=machine),
+    ):
+        assert bridge_arch() == arch
 
 
 def rtp(payload_type: int, seq: int, timestamp: int, payload: bytes) -> bytes:

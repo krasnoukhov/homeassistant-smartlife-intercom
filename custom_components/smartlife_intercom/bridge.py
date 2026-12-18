@@ -1,19 +1,30 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
+import platform
 import subprocess
+import sys
 import time
 from collections.abc import Callable
+from datetime import datetime
 from functools import partial
 from pathlib import Path
 
+import aiohttp
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.event import async_call_later
 
 from .api import APP_KEY
 from .const import (
+    BRIDGE_DOWNLOAD_RETRY_SECONDS,
+    BRIDGE_RELEASE,
+    BRIDGE_SHA256,
+    BRIDGE_URL,
     CAMERA_BRIDGE_PORT,
     CAMERA_CHANNEL_KEY,
     CAMERA_GRACE_SECONDS,
@@ -44,6 +55,16 @@ SIGNING_KEY = (
 )
 
 
+_ARCHES = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
+
+
+def bridge_arch() -> str | None:
+    """Release arch for this host, None where there is no bridge build."""
+    if not sys.platform.startswith("linux"):
+        return None
+    return _ARCHES.get(platform.machine().lower())
+
+
 class CameraBridgeError(Exception):
     pass
 
@@ -65,6 +86,8 @@ class CameraBridge:
         self._media_due = 0.0  # monotonic time the next packet is due by
         self._last_media = float("-inf")
         self._last_restart = -CAMERA_RESTART_BACKOFF_SECONDS
+        self._arch = bridge_arch()
+        self._retry: CALLBACK_TYPE | None = None
 
     @property
     def configured(self) -> bool:
@@ -73,12 +96,14 @@ class CameraBridge:
             data.get(CONF_SID)
             and data.get(CONF_ECODE)
             and data.get(CONF_PARTNER_IDENTITY)
-            and self.binary.is_file()
+            and self._arch is not None
         )
 
     @property
     def binary(self) -> Path:
-        return Path(__file__).with_name("bin") / "avent-webrtc-bridge-linux-amd64"
+        return Path(__file__).with_name("bin") / (
+            f"avent-webrtc-bridge-{BRIDGE_RELEASE}-linux-{self._arch}"
+        )
 
     @property
     def running(self) -> bool:
@@ -97,6 +122,8 @@ class CameraBridge:
             if self.running:
                 return True
             if not self.configured:
+                return False
+            if not await self._async_ensure_binary():
                 return False
             self._last_media = float("-inf")
 
@@ -194,7 +221,48 @@ class CameraBridge:
             await self.async_stop()
             return False
 
+    async def _async_ensure_binary(self) -> bool:
+        binary = self.binary
+        if await self.hass.async_add_executor_job(binary.is_file):
+            return True
+        assert self._arch is not None
+        url = BRIDGE_URL.format(release=BRIDGE_RELEASE, arch=self._arch)
+        try:
+            async with async_get_clientsession(self.hass).get(
+                url, timeout=aiohttp.ClientTimeout(total=300)
+            ) as response:
+                response.raise_for_status()
+                data = await response.read()
+            await self.hass.async_add_executor_job(
+                _install_binary, binary, data, BRIDGE_SHA256[self._arch]
+            )
+        except (aiohttp.ClientError, TimeoutError, OSError, CameraBridgeError) as err:
+            LOGGER.warning(
+                "Could not download the Smart Life intercom camera bridge from %s,"
+                " retrying in %s s: %s",
+                url,
+                BRIDGE_DOWNLOAD_RETRY_SECONDS,
+                err,
+            )
+            if self._retry is None:
+                self._retry = async_call_later(
+                    self.hass, BRIDGE_DOWNLOAD_RETRY_SECONDS, self._async_retry
+                )
+            return False
+        LOGGER.info("Downloaded the Smart Life intercom camera bridge %s", url)
+        return True
+
+    async def _async_retry(self, _now: datetime) -> None:
+        self._retry = None
+        try:
+            await self.async_start()
+        except CameraBridgeError:
+            LOGGER.exception("Could not start the Smart Life intercom camera bridge")
+
     async def async_stop(self) -> None:
+        if self._retry is not None:
+            self._retry()
+            self._retry = None
         self._ready.clear()
         watchdog, self._watchdog = self._watchdog, None
         if watchdog is not None and watchdog is not asyncio.current_task():
@@ -378,6 +446,20 @@ class CameraBridge:
             process.returncode,
             self._log_path,
         )
+
+
+def _install_binary(path: Path, data: bytes, sha256: str) -> None:
+    if hashlib.sha256(data).hexdigest() != sha256:
+        raise CameraBridgeError("checksum mismatch")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    partial_path = path.with_name(path.name + ".part")
+    partial_path.write_bytes(data)
+    partial_path.chmod(0o755)
+    partial_path.replace(path)
+    # Builds of other releases or arches
+    for old in path.parent.glob("avent-webrtc-bridge-*"):
+        if old != path:
+            old.unlink()
 
 
 def _prepare_work_dir(work_dir: Path) -> None:
