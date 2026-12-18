@@ -86,7 +86,7 @@ DEVICE = {
     "dps": {"148": False, "232": False},
 }
 DEVICE_SCHEMA_STRING = {**DEVICE, "schema": json.dumps(DEVICE["schema"])}
-# The ABLE's SD card DPs, with a 32 GB card in it
+# The ABLE's SD card DPs, as reported with a 16 GB card in it
 DEVICE_SD = {
     **DEVICE,
     "schema": [
@@ -95,7 +95,7 @@ DEVICE_SD = {
         _dp(110, "sd_status", "存储卡状态", "ro", "value"),
         _dp(111, "sd_format", "存储卡格式化"),
     ],
-    "dps": {**DEVICE["dps"], "109": "30436352|2949632|27486720", "110": 1},
+    "dps": {**DEVICE["dps"], "109": "15538176|1113088|14425088", "110": 1},
 }
 # Another vendor's monitor: one relay, factory name
 OTHER_ID = "bf11111111111111111111"
@@ -644,9 +644,9 @@ async def test_sd_card_entities_follow_the_monitor(hass: HomeAssistant) -> None:
         assert hass.states.get("sensor.intercom_sd_card").state == "normal"
         capacity = hass.states.get("sensor.intercom_sd_card_capacity")
         assert capacity.attributes["unit_of_measurement"] == "GiB"
-        assert float(capacity.state) == pytest.approx(29.03, abs=0.01)
+        assert float(capacity.state) == pytest.approx(14.82, abs=0.01)
         free = hass.states.get("sensor.intercom_sd_card_free_space")
-        assert float(free.state) == pytest.approx(26.21, abs=0.01)
+        assert float(free.state) == pytest.approx(13.76, abs=0.01)
         # Erases the card: off until someone turns it on
         button = er.async_get(hass).async_get("button.intercom_format_sd_card")
         assert button.disabled_by is er.RegistryEntryDisabler.INTEGRATION

@@ -232,8 +232,9 @@ the integration adds diagnostic sensors from the 60 s poll:
 | SD card capacity, SD card free space | `sd_storge` | from its `total\|used\|free` KiB string; unknown without a card |
 
 **Format SD card** (`sd_format`) erases the card. It is disabled by default
-and unavailable while the monitor reports no card. The ABLE monitor tested
-here has no card, so the capacity units and formatting are untested.
+and unavailable while the monitor reports no card. With a 16 GB card the
+ABLE reports `15538176|1113088|14425088`: 14.8 GiB, 13.8 GiB free.
+Formatting is untested.
 
 The ABLE also advertises a 720×576 sub-stream. The monitor accepts a WebRTC
 offer for it but sends no media, so the camera always uses the 1080p stream.
