@@ -7,3 +7,5 @@ __pycache__/
 *.log
 
 custom_components/smartlife_intercom/bin/
+.venv/
+*.egg-info/

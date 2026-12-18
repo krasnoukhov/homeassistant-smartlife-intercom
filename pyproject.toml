@@ -1,0 +1,49 @@
+[project]
+name = "homeassistant-smartlife-intercom"
+requires-python = ">=3.14.2"
+# Real version lives in manifest.json
+dynamic = ["version"]
+# Keep in step with manifest.json
+dependencies = []
+
+[dependency-groups]
+dev = [
+  { include-group = "lint" },
+  "pytest-homeassistant==2026.12.2",
+  # The camera platform imports camera and stream, which need these
+  "av",
+  "numpy",
+  "PyTurboJPEG",
+]
+lint = ["ruff==0.17.7"]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+# Must not exceed the Python of the minimum HA in hacs.json
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "UP", "B", "SIM", "ASYNC", "RUF"]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+# The iflh test runner needs sys.path set before these imports
+"tests/test_smartlife_intercom.py" = ["E402"]
+
+[tool.ruff.lint.isort]
+force-sort-within-sections = true
+combine-as-imports = true
+known-first-party = ["custom_components"]
+section-order = ["future", "standard-library", "third-party", "homeassistant", "first-party", "local-folder"]
+
+[tool.ruff.lint.isort.sections]
+homeassistant = ["homeassistant"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+# Let Home Assistant install its httpx alias before respx is imported
+addopts = "-p no:respx"
+testpaths = ["tests"]

@@ -7,10 +7,10 @@ in bytes, so clients play loud noise. This re-encodes it as real G.711 μ-law.
 
 from __future__ import annotations
 
-import asyncio
-import sys
 from array import array
+import asyncio
 from collections.abc import Callable
+import sys
 
 from .const import CAMERA_DRAIN_SECONDS
 

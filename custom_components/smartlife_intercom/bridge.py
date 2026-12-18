@@ -1,19 +1,20 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
+from datetime import datetime
+from functools import partial
 import hashlib
 import logging
 import os
+from pathlib import Path
 import platform
 import subprocess
 import sys
 import time
-from collections.abc import Callable
-from datetime import datetime
-from functools import partial
-from pathlib import Path
 
 import aiohttp
+
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -104,10 +105,7 @@ class CameraBridge:
     @property
     def stream_source(self) -> str:
         name = self.entry.data[CONF_DEVICE_NAME].replace(" ", "")
-        return (
-            f"rtsp://127.0.0.1:{CAMERA_PORT}/{name}"
-            "?rtsp_transport=tcp"
-        )
+        return f"rtsp://127.0.0.1:{CAMERA_PORT}/{name}?rtsp_transport=tcp"
 
     async def async_start(self) -> bool:
         async with self._start_lock:
@@ -298,17 +296,13 @@ class CameraBridge:
         ):
             try:
                 self._proxy_servers.append(
-                    await asyncio.start_server(
-                        self._async_proxy_connection, host, port
-                    )
+                    await asyncio.start_server(self._async_proxy_connection, host, port)
                 )
             except OSError as err:
                 raise CameraBridgeError(
                     f"Could not start internal RTSP proxy on {host}:{port}: {err}"
                 ) from err
-            LOGGER.info(
-                "Smart Life intercom RTSP proxy listening on %s:%s", host, port
-            )
+            LOGGER.info("Smart Life intercom RTSP proxy listening on %s:%s", host, port)
 
     async def _async_watchdog(self) -> None:
         """Restarts the bridge when the stream goes silent under viewers.
@@ -427,9 +421,7 @@ class CameraBridge:
             if task is not None:
                 self._proxy_tasks.discard(task)
 
-    async def _async_monitor(
-        self, process: asyncio.subprocess.Process
-    ) -> None:
+    async def _async_monitor(self, process: asyncio.subprocess.Process) -> None:
         await process.wait()
         if self._process is process:
             self._process = None

@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+jobs:
+  ruff:
+    name: Ruff
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out code from GitHub
+        uses: actions/checkout@v7
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+      - name: Check formatting
+        run: uv run --locked --only-group lint ruff format --check --diff
+      - name: Lint
+        run: uv run --locked --only-group lint ruff check --output-format=github
+
+  validate:
+    name: Check hassfest
+    runs-on: "ubuntu-latest"
+    steps:
+      - name: Check out code from GitHub
+        uses: "actions/checkout@main"
+      - name: Run hassfest
+        uses: home-assistant/actions/hassfest@master
+
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out code from GitHub
+        uses: actions/checkout@v7
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Run tests
+        run: uv run pytest

@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterable
 import hashlib
 import hmac
 import json
 import time
-import uuid
-from collections.abc import Iterable
 from typing import Any
+import uuid
 
 from aiohttp import ClientError, ClientSession
 
@@ -109,15 +109,11 @@ class SmartLifeApi:
         self.ecode = str(result.get("ecode") or "")
         self.partner_identity = str(result.get("partnerIdentity") or "")
         domain = result.get("domain") or {}
-        self.endpoint = _normalise_endpoint(
-            domain.get("mobileApiUrl") or self.endpoint
-        )
+        self.endpoint = _normalise_endpoint(domain.get("mobileApiUrl") or self.endpoint)
         return self.sid, self.endpoint
 
     async def async_get_intercoms(self) -> dict[str, dict[str, Any]]:
-        locations = await self._async_request(
-            "tuya.m.location.list", version="2.1"
-        )
+        locations = await self._async_request("tuya.m.location.list", version="2.1")
         devices: list[dict[str, Any]] = []
         for location in locations or []:
             group_id = location.get("groupId") or location.get("gid")
@@ -132,9 +128,7 @@ class SmartLifeApi:
                 if device_id := item.get("devId") or item.get("id"):
                     self._group_ids[str(device_id)] = str(group_id)
             devices.extend(items or [])
-        devices.extend(
-            await self._async_request("tuya.m.my.shared.device.list") or []
-        )
+        devices.extend(await self._async_request("tuya.m.my.shared.device.list") or [])
 
         found: dict[str, dict[str, Any]] = {}
         # A product's devices share its schema, so one lockless device rules out the rest
@@ -193,14 +187,10 @@ class SmartLifeApi:
                 continue
         return reports
 
-    async def async_publish_dp(
-        self, device_id: str, dp_id: int, value: Any
-    ) -> Any:
+    async def async_publish_dp(self, device_id: str, dp_id: int, value: Any) -> Any:
         group_id = self._group_ids.get(device_id)
         if group_id is None:
-            locations = await self._async_request(
-                "tuya.m.location.list", version="2.1"
-            )
+            locations = await self._async_request("tuya.m.location.list", version="2.1")
             for location in locations or []:
                 candidate = location.get("groupId") or location.get("gid")
                 if candidate is None:
@@ -224,9 +214,7 @@ class SmartLifeApi:
             {
                 "devId": device_id,
                 "gwId": device_id,
-                "dps": json.dumps(
-                    {str(dp_id): value}, separators=(",", ":")
-                ),
+                "dps": json.dumps({str(dp_id): value}, separators=(",", ":")),
                 "reason": "offline_device",
             },
             version="2.0",
@@ -327,10 +315,6 @@ def _signature(params: dict[str, Any]) -> str:
     }
     if post_data := values.get("postData"):
         digest = hashlib.md5(post_data.encode()).hexdigest()
-        values["postData"] = (
-            digest[8:16] + digest[0:8] + digest[24:32] + digest[16:24]
-        )
+        values["postData"] = digest[8:16] + digest[0:8] + digest[24:32] + digest[16:24]
     message = "||".join(f"{key}={values[key]}" for key in sorted(values))
-    return hmac.new(
-        SIGNING_KEY.encode(), message.encode(), hashlib.sha256
-    ).hexdigest()
+    return hmac.new(SIGNING_KEY.encode(), message.encode(), hashlib.sha256).hexdigest()

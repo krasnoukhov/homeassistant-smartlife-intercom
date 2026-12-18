@@ -28,10 +28,9 @@ class SmartLifeIntercomLockEvent(SmartLifeIntercomLockEntity, EventEntity):
     (`not_received`), or one came from its screen or the app (`external`).
     Getting it is not opening: the door opens only during a call."""
 
-    _attr_event_types = [EVENT_RECEIVED, EVENT_NOT_RECEIVED, EVENT_EXTERNAL]
-
     def __init__(self, coordinator: SmartLifeIntercomCoordinator, dp_id: int) -> None:
         super().__init__(coordinator, dp_id, "")
+        self._attr_event_types = [EVENT_RECEIVED, EVENT_NOT_RECEIVED, EVENT_EXTERNAL]
         self._attr_unique_id = f"{coordinator.device_id}_{dp_id}_command"
 
     async def async_added_to_hass(self) -> None:

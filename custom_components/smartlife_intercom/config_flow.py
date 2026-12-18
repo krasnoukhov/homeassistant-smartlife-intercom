@@ -67,9 +67,7 @@ class SmartLifeIntercomConfigFlow(ConfigFlow, domain=DOMAIN):
                     vol.Required(CONF_EMAIL, default=email_default): TextSelector(
                         TextSelectorConfig(type=TextSelectorType.EMAIL)
                     ),
-                    vol.Required(
-                        CONF_COUNTRY_CODE, default=self._country_code
-                    ): str,
+                    vol.Required(CONF_COUNTRY_CODE, default=self._country_code): str,
                 }
             ),
             errors=errors,
@@ -188,9 +186,7 @@ class SmartLifeIntercomConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         if user_input is not None:
-            return await self._async_start_reauth_or_reconfigure(
-                self._entry.data
-            )
+            return await self._async_start_reauth_or_reconfigure(self._entry.data)
         return self.async_show_form(
             step_id="reauth_failed",
             data_schema=vol.Schema({}),
@@ -212,9 +208,7 @@ class SmartLifeIntercomConfigFlow(ConfigFlow, domain=DOMAIN):
         }
         for entry in self.hass.config_entries.async_entries(DOMAIN):
             if entry.unique_id == device_id:
-                return self.async_update_reload_and_abort(
-                    entry, data=data
-                )
+                return self.async_update_reload_and_abort(entry, data=data)
         return self.async_create_entry(
             title=detail.get("name") or "Intercom",
             data=data,
@@ -246,7 +240,6 @@ class SmartLifeIntercomConfigFlow(ConfigFlow, domain=DOMAIN):
                 CONF_ECODE: self._api.ecode,
                 CONF_PARTNER_IDENTITY: self._api.partner_identity,
                 CONF_ENDPOINT: self._api.endpoint,
-                CONF_DEVICE_NAME: detail.get("name")
-                or entry.data[CONF_DEVICE_NAME],
+                CONF_DEVICE_NAME: detail.get("name") or entry.data[CONF_DEVICE_NAME],
             },
         )

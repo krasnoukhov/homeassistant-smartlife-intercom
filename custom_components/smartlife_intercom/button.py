@@ -33,9 +33,7 @@ class SmartLifeIntercomButton(SmartLifeIntercomLockEntity, ButtonEntity):
         try:
             await self.coordinator.async_open(self.dp_id)
         except SmartLifeAuthError as err:
-            self.hass.config_entries.async_start_reauth(
-                self.coordinator.config_entry
-            )
+            self.hass.config_entries.async_start_reauth(self.coordinator.config_entry)
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="auth_failed",
