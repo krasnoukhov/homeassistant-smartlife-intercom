@@ -1,8 +1,13 @@
 {
   "domain": "smartlife_intercom",
   "name": "Smart Life Intercom",
+  "codeowners": ["@krasnoukhov"],
   "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/krasnoukhov/homeassistant-smartlife-intercom",
   "integration_type": "device",
   "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/krasnoukhov/homeassistant-smartlife-intercom/issues",
+  "requirements": [],
   "version": "0.5.0"
 }

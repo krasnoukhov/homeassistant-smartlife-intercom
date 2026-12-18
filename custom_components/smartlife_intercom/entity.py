@@ -14,9 +14,7 @@ class SmartLifeIntercomEntity(CoordinatorEntity[SmartLifeIntercomCoordinator]):
 
     @property
     def available(self) -> bool:
-        return super().available and bool(
-            (self.coordinator.data or {}).get("isOnline")
-        )
+        return super().available and bool((self.coordinator.data or {}).get("isOnline"))
 
 
 class SmartLifeIntercomLockEntity(SmartLifeIntercomEntity):

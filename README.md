@@ -213,8 +213,11 @@ work directory and log are under:
 
 ## Installation
 
-Copy `custom_components/smartlife_intercom` into Home Assistant's
-`/config/custom_components/` directory and restart Home Assistant.
+Add `https://github.com/krasnoukhov/homeassistant-smartlife-intercom` to HACS
+as a custom repository (type **Integration**), install **Smart Life Intercom**
+and restart Home Assistant. Without HACS, copy
+`custom_components/smartlife_intercom` into `/config/custom_components/` and
+restart. Home Assistant 2025.3 or newer is required.
 
 Add **Smart Life Intercom**, enter the Smart Life account email and country
 calling code, then complete the emailed OTP flow. Reauthentication is also
@@ -256,10 +259,14 @@ camera start needs access to github.com.
 
 ## Development
 
-Run the focused tests in the Home Assistant test environment:
+Tests and linting run with [uv](https://docs.astral.sh/uv/), the same way CI
+runs them:
 
 ```bash
-/config/tools/ha_tests.sh test_smartlife_intercom.py
+uv sync
+uv run pytest
+uv run ruff format
+uv run ruff check
 ```
 
 All code changes to `main` must go through a pull request. Do not commit config

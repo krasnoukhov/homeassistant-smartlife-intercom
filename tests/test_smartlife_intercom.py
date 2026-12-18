@@ -1,32 +1,33 @@
 import asyncio
+from datetime import UTC, datetime
 import hashlib
 import json
 import os
 import struct
 import sys
 import time
-from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, call, patch
 
+from conftest import CONFIG
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
+
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers import entity_registry as er
-from pytest_homeassistant.common import MockConfigEntry
-
-from conftest import CONFIG
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 sys.path.insert(0, str(CONFIG))
 
-from custom_components.smartlife_intercom import coordinator as coordinator_module
+from custom_components.smartlife_intercom import (
+    bridge as bridge_module,
+    coordinator as coordinator_module,
+)
 from custom_components.smartlife_intercom.api import (
     SmartLifeApi,
     SmartLifeError,
     lock_dps,
 )
-from custom_components.smartlife_intercom import bridge as bridge_module
 from custom_components.smartlife_intercom.bridge import (
     CameraBridge,
     _relay_to_bridge,
@@ -107,11 +108,10 @@ def dp_log():
 
 @pytest.fixture(autouse=True)
 def custom_component(hass: HomeAssistant):
-    (CONFIG / "custom_components").is_dir()
-    target = CONFIG / "custom_components"
+    # iflh's runner gives hass a temp config dir; in this repo sys.path finds it
     link = hass.config.path("custom_components")
-    if not os.path.lexists(link):
-        os.symlink(target, link)
+    if os.path.isdir(hass.config.config_dir) and not os.path.lexists(link):
+        os.symlink(CONFIG / "custom_components", link)
 
 
 async def test_api_publishes_raw_lock_dp() -> None:
@@ -215,12 +215,8 @@ async def test_config_flow_uses_otp_and_finds_hidden_lock_dps(
     hass: HomeAssistant,
 ) -> None:
     with (
-        patch.object(
-            SmartLifeApi, "async_send_otp", new=AsyncMock()
-        ),
-        patch.object(
-            SmartLifeApi, "async_login_otp", autospec=True
-        ) as login,
+        patch.object(SmartLifeApi, "async_send_otp", new=AsyncMock()),
+        patch.object(SmartLifeApi, "async_login_otp", autospec=True) as login,
         patch.object(
             SmartLifeApi,
             "async_get_intercoms",
@@ -271,9 +267,7 @@ async def test_reconfigure_adds_camera_auth_fields(hass: HomeAssistant) -> None:
     entry.add_to_hass(hass)
     with (
         patch.object(SmartLifeApi, "async_send_otp", new=AsyncMock()),
-        patch.object(
-            SmartLifeApi, "async_login_otp", autospec=True
-        ) as login,
+        patch.object(SmartLifeApi, "async_login_otp", autospec=True) as login,
         patch.object(
             SmartLifeApi,
             "async_get_device",
@@ -317,9 +311,7 @@ async def test_duplicate_add_refreshes_existing_entry(hass: HomeAssistant) -> No
     entry.add_to_hass(hass)
     with (
         patch.object(SmartLifeApi, "async_send_otp", new=AsyncMock()),
-        patch.object(
-            SmartLifeApi, "async_login_otp", autospec=True
-        ) as login,
+        patch.object(SmartLifeApi, "async_login_otp", autospec=True) as login,
         patch.object(
             SmartLifeApi,
             "async_get_intercoms",
@@ -421,9 +413,7 @@ async def test_button_surfaces_cloud_failure(hass: HomeAssistant) -> None:
         patch.object(
             SmartLifeApi,
             "async_publish_dp",
-            new=AsyncMock(
-                side_effect=SmartLifeError("cloud rejected command", "500")
-            ),
+            new=AsyncMock(side_effect=SmartLifeError("cloud rejected command", "500")),
         ),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
@@ -507,9 +497,10 @@ async def test_press_acknowledged_by_the_monitor(
 
     door = hass.states.get("event.intercom_door")
     assert door.attributes["event_type"] == "received"
-    assert door.attributes["reported_at"] == datetime.fromtimestamp(
-        reported, UTC
-    ).isoformat()
+    assert (
+        door.attributes["reported_at"]
+        == datetime.fromtimestamp(reported, UTC).isoformat()
+    )
     assert door.attributes["pressed_at"] is not None
     gate = hass.states.get("event.intercom_gate")
     assert gate.attributes["event_type"] == "external"
@@ -538,9 +529,7 @@ async def test_press_the_monitor_never_reports(
     assert dp_log.await_count >= 2
 
 
-async def test_only_new_reports_fire(
-    hass: HomeAssistant, dp_log: AsyncMock
-) -> None:
+async def test_only_new_reports_fire(hass: HomeAssistant, dp_log: AsyncMock) -> None:
     entry = _lock_entry(hass)
     old = int(time.time()) - 60
     dp_log.return_value = [(LOCK_DOOR, old)]
@@ -598,19 +587,24 @@ async def test_other_vendor_gets_numbered_lock_entities(hass: HomeAssistant) -> 
     entry.add_to_hass(hass)
     publish = AsyncMock(return_value=True)
     with (
-        patch.object(SmartLifeApi, "async_get_device", new=AsyncMock(return_value=OTHER)),
+        patch.object(
+            SmartLifeApi, "async_get_device", new=AsyncMock(return_value=OTHER)
+        ),
         patch.object(SmartLifeApi, "async_publish_dp", new=publish),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
         await hass.services.async_call(
-            "button", "press", {"entity_id": "button.intercom_open_lock_1"}, blocking=True
+            "button",
+            "press",
+            {"entity_id": "button.intercom_open_lock_1"},
+            blocking=True,
         )
 
     assert [c.args[1:] for c in publish.await_args_list] == [(150, True)]
-    assert hass.states.get("button.intercom_open_lock_1").attributes["friendly_name"] == (
-        "Intercom Open lock 1"
-    )
+    assert hass.states.get("button.intercom_open_lock_1").attributes[
+        "friendly_name"
+    ] == ("Intercom Open lock 1")
     assert hass.states.get("event.intercom_lock_1") is not None
     [device] = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
     assert (device.manufacturer, device.model, device.model_id) == (
@@ -697,9 +691,7 @@ async def test_camera_entity_uses_loopback_rtsp(hass: HomeAssistant) -> None:
             new_callable=PropertyMock,
             return_value=True,
         ),
-        patch.object(
-            CameraBridge, "async_start", new=AsyncMock(return_value=True)
-        ),
+        patch.object(CameraBridge, "async_start", new=AsyncMock(return_value=True)),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
@@ -780,14 +772,18 @@ def download_bridge(hass: HomeAssistant, tmp_path, served: bytes):
     session = MagicMock()
     session.get.return_value = FakeDownload(served)
     patches = (
-        patch.object(CameraBridge, "binary", new_callable=PropertyMock, return_value=binary),
+        patch.object(
+            CameraBridge, "binary", new_callable=PropertyMock, return_value=binary
+        ),
         patch.object(bridge_module, "async_get_clientsession", return_value=session),
         patch.dict(BRIDGE_SHA256, {"arm64": hashlib.sha256(BRIDGE_BUILD).hexdigest()}),
     )
     return bridge, binary, session, patches
 
 
-async def test_bridge_downloads_the_pinned_build_once(hass: HomeAssistant, tmp_path) -> None:
+async def test_bridge_downloads_the_pinned_build_once(
+    hass: HomeAssistant, tmp_path
+) -> None:
     bridge, binary, session, patches = download_bridge(hass, tmp_path, BRIDGE_BUILD)
     stale = binary.with_name("avent-webrtc-bridge-linux-amd64")
     stale.parent.mkdir()
@@ -888,8 +884,12 @@ async def test_rtsp_relay_converts_only_audio() -> None:
     reader = asyncio.StreamReader()
     reader.feed_data(
         reply
-        + b"$\x00" + struct.pack(">H", len(video)) + video
-        + b"$\x02" + struct.pack(">H", len(audio)) + audio
+        + b"$\x00"
+        + struct.pack(">H", len(video))
+        + video
+        + b"$\x02"
+        + struct.pack(">H", len(audio))
+        + audio
     )
     reader.feed_eof()
     writer = AsyncMock()
@@ -901,8 +901,12 @@ async def test_rtsp_relay_converts_only_audio() -> None:
     converted = PcmToMuLaw().convert(audio)
     assert bytes(sent) == (
         reply
-        + b"$\x00" + struct.pack(">H", len(video)) + video
-        + b"$\x02" + struct.pack(">H", len(converted)) + converted
+        + b"$\x00"
+        + struct.pack(">H", len(video))
+        + video
+        + b"$\x02"
+        + struct.pack(">H", len(converted))
+        + converted
     )
 
 
@@ -910,9 +914,9 @@ async def test_relay_reports_rtp_packets_only() -> None:
     reply = b"RTSP/1.0 200 OK\r\nCSeq: 2\r\n\r\n"
     frames = [rtp(96, 1, 0, b"hevc"), bytes([0x80, 200]) + bytes(26), rtp(0, 2, 0, PCM)]
     reader = asyncio.StreamReader()
-    reader.feed_data(reply + b"".join(
-        b"$\x00" + struct.pack(">H", len(f)) + f for f in frames
-    ))
+    reader.feed_data(
+        reply + b"".join(b"$\x00" + struct.pack(">H", len(f)) + f for f in frames)
+    )
     reader.feed_eof()
     writer = AsyncMock()
     writer.write = lambda data: None
@@ -940,7 +944,9 @@ async def test_relay_drops_a_viewer_that_stopped_reading() -> None:
 
 async def test_relay_to_bridge_reports_play() -> None:
     reader = asyncio.StreamReader()
-    reader.feed_data(b"DESCRIBE rtsp://127.0.0.1:8556/Intercom RTSP/1.0\r\nCSeq: 1\r\n\r\n")
+    reader.feed_data(
+        b"DESCRIBE rtsp://127.0.0.1:8556/Intercom RTSP/1.0\r\nCSeq: 1\r\n\r\n"
+    )
     reader.feed_data(b"PLAY rtsp://127.0.0.1:8556/Intercom RTSP/1.0\r\nCSeq: 4\r\n\r\n")
     reader.feed_eof()
     writer = AsyncMock()
@@ -953,16 +959,22 @@ async def test_relay_to_bridge_reports_play() -> None:
 
 
 def watched_bridge(hass: HomeAssistant) -> CameraBridge:
-    entry = MockConfigEntry(domain=DOMAIN, unique_id=DEVICE_ID, data={CONF_DEVICE_NAME: "Intercom"})
+    entry = MockConfigEntry(
+        domain=DOMAIN, unique_id=DEVICE_ID, data={CONF_DEVICE_NAME: "Intercom"}
+    )
     bridge = CameraBridge(hass, entry)
     bridge._async_stop_process = AsyncMock()
     bridge.async_start = AsyncMock(return_value=True)
     return bridge
 
 
-async def test_watchdog_restarts_a_silent_stream_once_per_backoff(hass: HomeAssistant) -> None:
+async def test_watchdog_restarts_a_silent_stream_once_per_backoff(
+    hass: HomeAssistant,
+) -> None:
     bridge = watched_bridge(hass)
-    with patch.object(CameraBridge, "running", new_callable=PropertyMock, return_value=True):
+    with patch.object(
+        CameraBridge, "running", new_callable=PropertyMock, return_value=True
+    ):
         bridge._on_play()
         bridge._media_due = time.monotonic() - 1
         await bridge._async_check_media()
@@ -980,16 +992,22 @@ async def test_watchdog_loop_survives_an_eager_start(hass: HomeAssistant) -> Non
     checked = asyncio.Event()
     bridge._async_check_media = AsyncMock(side_effect=checked.set)
     # As in async_start: HA runs the task's first step before the assignment
-    bridge._watchdog = hass.async_create_background_task(bridge._async_watchdog(), "test")
+    bridge._watchdog = hass.async_create_background_task(
+        bridge._async_watchdog(), "test"
+    )
     await asyncio.wait_for(checked.wait(), 3)
     task, bridge._watchdog = bridge._watchdog, None
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
 
 
-async def test_watchdog_leaves_a_flowing_or_unwatched_stream(hass: HomeAssistant) -> None:
+async def test_watchdog_leaves_a_flowing_or_unwatched_stream(
+    hass: HomeAssistant,
+) -> None:
     bridge = watched_bridge(hass)
-    with patch.object(CameraBridge, "running", new_callable=PropertyMock, return_value=True):
+    with patch.object(
+        CameraBridge, "running", new_callable=PropertyMock, return_value=True
+    ):
         bridge._media_due = time.monotonic() - 1
         await bridge._async_check_media()  # nobody playing
         bridge._on_play()  # the first viewer gets the start time
@@ -1020,7 +1038,11 @@ async def test_proxy_counts_the_viewer_and_drops_it_with_the_bridge(
     async def fake_bridge(reader, writer):
         await reader.readuntil(b"\r\n\r\n")  # PLAY
         packet = rtp(96, 1, 0, b"hevc")
-        writer.write(b"RTSP/1.0 200 OK\r\nCSeq: 1\r\n\r\n$\x00" + struct.pack(">H", len(packet)) + packet)
+        writer.write(
+            b"RTSP/1.0 200 OK\r\nCSeq: 1\r\n\r\n$\x00"
+            + struct.pack(">H", len(packet))
+            + packet
+        )
         await writer.drain()
         await asyncio.sleep(0.2)
         writer.close()  # the bridge goes away, as on a restart
@@ -1042,7 +1064,9 @@ async def test_proxy_counts_the_viewer_and_drops_it_with_the_bridge(
         assert bridge._viewers == 1
         assert bridge._media_due > time.monotonic() + 2
         # The client sees the end at once instead of waiting on a dead stream
-        assert await asyncio.wait_for(reader.read(), 2) == b"$\x00\x00\x10" + rtp(96, 1, 0, b"hevc")
+        assert await asyncio.wait_for(reader.read(), 2) == b"$\x00\x00\x10" + rtp(
+            96, 1, 0, b"hevc"
+        )
         await asyncio.sleep(0.05)
         assert bridge._viewers == 0
     writer.close()

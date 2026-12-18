@@ -67,7 +67,7 @@ async def async_setup_entry(
 async def async_unload_entry(
     hass: HomeAssistant, entry: SmartLifeIntercomConfigEntry
 ) -> bool:
-    if unloaded := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
-        if entry.runtime_data.bridge is not None:
-            await entry.runtime_data.bridge.async_stop()
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unloaded and entry.runtime_data.bridge is not None:
+        await entry.runtime_data.bridge.async_stop()
     return unloaded
