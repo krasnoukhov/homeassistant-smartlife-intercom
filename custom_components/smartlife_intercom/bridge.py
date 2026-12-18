@@ -258,8 +258,12 @@ class CameraBridge:
         dead stream, also to viewers that reconnect; a new process starts a
         new session.
         """
-        while self._watchdog is asyncio.current_task():
+        while True:
             await asyncio.sleep(1)
+            # Checked after the first await: HA starts the task eagerly, before
+            # async_start stores it
+            if self._watchdog is not asyncio.current_task():
+                return
             await self._async_check_media()
 
     async def _async_check_media(self) -> None:

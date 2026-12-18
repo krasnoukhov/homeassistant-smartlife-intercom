@@ -12,6 +12,8 @@ import sys
 from array import array
 from collections.abc import Callable
 
+from .const import CAMERA_DRAIN_SECONDS
+
 PCMU_PAYLOAD_TYPE = 0
 
 
@@ -100,8 +102,8 @@ async def relay_from_bridge(
                 head = marker + await reader.readuntil(b"\r\n\r\n")
                 body = await reader.readexactly(_content_length(head))
                 writer.write(head + body)
-            await writer.drain()
-    except (asyncio.IncompleteReadError, asyncio.LimitOverrunError):
+            await asyncio.wait_for(writer.drain(), CAMERA_DRAIN_SECONDS)
+    except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, TimeoutError):
         return
 
 

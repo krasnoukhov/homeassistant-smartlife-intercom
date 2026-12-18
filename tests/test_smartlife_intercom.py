@@ -658,6 +658,21 @@ async def test_relay_reports_rtp_packets_only() -> None:
     assert len(seen) == 2
 
 
+async def test_relay_drops_a_viewer_that_stopped_reading() -> None:
+    video = rtp(96, 1, 0, b"hevc")
+    reader = asyncio.StreamReader()
+    reader.feed_data(b"$\x00" + struct.pack(">H", len(video)) + video)
+    writer = AsyncMock()
+    writer.write = lambda data: None
+
+    async def never() -> None:
+        await asyncio.Event().wait()
+
+    writer.drain = never
+    with patch("custom_components.smartlife_intercom.rtsp.CAMERA_DRAIN_SECONDS", 0.05):
+        await asyncio.wait_for(relay_from_bridge(reader, writer), 1)
+
+
 async def test_relay_to_bridge_reports_play() -> None:
     reader = asyncio.StreamReader()
     reader.feed_data(b"DESCRIBE rtsp://127.0.0.1:8556/Intercom RTSP/1.0\r\nCSeq: 1\r\n\r\n")
@@ -693,6 +708,18 @@ async def test_watchdog_restarts_a_silent_stream_once_per_backoff(hass: HomeAssi
         bridge._media_due = time.monotonic() - 1
         await bridge._async_check_media()
         assert bridge._async_stop_process.await_count == 1
+
+
+async def test_watchdog_loop_survives_an_eager_start(hass: HomeAssistant) -> None:
+    bridge = watched_bridge(hass)
+    checked = asyncio.Event()
+    bridge._async_check_media = AsyncMock(side_effect=checked.set)
+    # As in async_start: HA runs the task's first step before the assignment
+    bridge._watchdog = hass.async_create_background_task(bridge._async_watchdog(), "test")
+    await asyncio.wait_for(checked.wait(), 3)
+    task, bridge._watchdog = bridge._watchdog, None
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
 
 
 async def test_watchdog_leaves_a_flowing_or_unwatched_stream(hass: HomeAssistant) -> None:

@@ -173,7 +173,9 @@ request:
    packet; one that joins within the grace gets 4 s, because HA's clients
    retry every ~5 s and might never stay 10 s. The relay drops its
    connections with the old process, so viewers reconnect to a new session
-   right away.
+   right away. It also drops a viewer that takes no data for 3 s: the bridge
+   writes to its clients in turn, so one stuck viewer stalls the others and
+   would look like a silent camera.
 
 The bridge also records the camera codec skill before generating SDP and
 normalizes RTP payload type 95 from the camera to payload type 96 advertised
