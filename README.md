@@ -164,11 +164,14 @@ request:
    closing the data channel; the bridge then closes its clients and they
    reconnect to a new session.
 8. The monitor sometimes stops sending mid-session (anywhere from 5 s to
-   several minutes in) while the WebRTC connection stays up. The bridge
-   doesn't notice and keeps serving the dead stream, even to viewers that
-   reconnect within its 30 s shutdown grace. A watchdog in the relay restarts
-   the bridge process when a viewer that sent `PLAY` has had no RTP packet
-   for 4 s (10 s for the first), at most once per 30 s; the relay drops its
+   several minutes in) while the WebRTC connection stays up; opening the live
+   view in the Smart Life app is one trigger. The bridge doesn't notice and
+   keeps serving the dead stream, even to viewers that reconnect within its
+   30 s shutdown grace. A watchdog in the relay restarts the bridge process
+   when a viewer that sent `PLAY` has had no RTP packet for 4 s, at most once
+   per 30 s. A viewer that starts a new session gets 10 s for its first
+   packet; one that joins within the grace gets 4 s, because HA's clients
+   retry every ~5 s and might never stay 10 s. The relay drops its
    connections with the old process, so viewers reconnect to a new session
    right away.
 

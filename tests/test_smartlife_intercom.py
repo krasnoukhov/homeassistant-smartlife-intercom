@@ -707,6 +707,21 @@ async def test_watchdog_leaves_a_flowing_or_unwatched_stream(hass: HomeAssistant
     bridge._async_stop_process.assert_not_awaited()
 
 
+async def test_watchdog_expects_packets_at_once_from_a_reused_session(
+    hass: HomeAssistant,
+) -> None:
+    bridge = watched_bridge(hass)
+    bridge._on_play()
+    bridge._on_media()
+    bridge._viewers = 0  # the viewer left; the bridge keeps the session
+    bridge._on_play()
+    assert bridge._media_due < time.monotonic() + 5
+    bridge._viewers = 0
+    bridge._last_media -= 31  # past the grace: a new session gets its time
+    bridge._on_play()
+    assert bridge._media_due > time.monotonic() + 5
+
+
 async def test_proxy_counts_the_viewer_and_drops_it_with_the_bridge(
     hass: HomeAssistant, socket_enabled: None
 ) -> None:

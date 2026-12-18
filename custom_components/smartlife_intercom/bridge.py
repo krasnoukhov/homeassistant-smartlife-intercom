@@ -16,6 +16,7 @@ from .api import APP_KEY
 from .const import (
     CAMERA_BRIDGE_PORT,
     CAMERA_CHANNEL_KEY,
+    CAMERA_GRACE_SECONDS,
     CAMERA_PACKAGE,
     CAMERA_PHONE_DEVICE_ID,
     CAMERA_PORT,
@@ -62,6 +63,7 @@ class CameraBridge:
         self._ready = asyncio.Event()
         self._viewers = 0  # proxy connections that sent PLAY
         self._media_due = 0.0  # monotonic time the next packet is due by
+        self._last_media = float("-inf")
         self._last_restart = -CAMERA_RESTART_BACKOFF_SECONDS
 
     @property
@@ -96,6 +98,7 @@ class CameraBridge:
                 return True
             if not self.configured:
                 return False
+            self._last_media = float("-inf")
 
             work_dir = Path(
                 self.hass.config.path(
@@ -287,11 +290,18 @@ class CameraBridge:
 
     def _on_play(self) -> None:
         if not self._viewers:
-            self._media_due = time.monotonic() + CAMERA_START_SECONDS
+            # Within its grace the bridge reuses the session, which may be the
+            # dead one: HA's clients retry every ~5 s, so don't wait 10 s there
+            now = time.monotonic()
+            warm = now - self._last_media < CAMERA_GRACE_SECONDS
+            self._media_due = now + (
+                CAMERA_STALL_SECONDS if warm else CAMERA_START_SECONDS
+            )
         self._viewers += 1
 
     def _on_media(self) -> None:
-        self._media_due = time.monotonic() + CAMERA_STALL_SECONDS
+        self._last_media = time.monotonic()
+        self._media_due = self._last_media + CAMERA_STALL_SECONDS
 
     async def _async_proxy_connection(
         self,
