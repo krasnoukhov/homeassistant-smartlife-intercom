@@ -233,8 +233,8 @@ the integration adds diagnostic sensors from the 60 s poll:
 
 **Format SD card** (`sd_format`) erases the card. It is disabled by default
 and unavailable while the monitor reports no card. With a 16 GB card the
-ABLE reports `15538176|1113088|14425088`: 14.8 GiB, 13.8 GiB free.
-Formatting is untested.
+ABLE reports `15538176|1113088|14425088`: 14.82 GiB total, 13.76 GiB free,
+the same as the Smart Life app's storage page. Formatting is untested.
 
 The ABLE also advertises a 720×576 sub-stream. The monitor accepts a WebRTC
 offer for it but sends no media, so the camera always uses the 1080p stream.
