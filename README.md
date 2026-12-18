@@ -159,6 +159,18 @@ request:
 6. Home Assistant's go2rtc passes the PCMU audio to WebRTC players. The Stream
    integration's LL-HLS fMP4 carries the video only: it keeps AAC or MP3
    audio, not PCMU.
+7. The monitor offers only a Tuya TURN relay candidate, so media crosses the
+   internet even on the same LAN. It ends every session after 600 s by
+   closing the data channel; the bridge then closes its clients and they
+   reconnect to a new session.
+8. The monitor sometimes stops sending mid-session (anywhere from 5 s to
+   several minutes in) while the WebRTC connection stays up. The bridge
+   doesn't notice and keeps serving the dead stream, even to viewers that
+   reconnect within its 30 s shutdown grace. A watchdog in the relay restarts
+   the bridge process when a viewer that sent `PLAY` has had no RTP packet
+   for 4 s (10 s for the first), at most once per 30 s; the relay drops its
+   connections with the old process, so viewers reconnect to a new session
+   right away.
 
 The bridge also records the camera codec skill before generating SDP and
 normalizes RTP payload type 95 from the camera to payload type 96 advertised

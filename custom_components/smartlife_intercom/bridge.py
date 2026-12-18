@@ -4,6 +4,8 @@ import asyncio
 import logging
 import os
 import subprocess
+import time
+from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
@@ -19,6 +21,9 @@ from .const import (
     CAMERA_PORT,
     CAMERA_PROXY_HOST,
     CAMERA_PROXY_PORT,
+    CAMERA_RESTART_BACKOFF_SECONDS,
+    CAMERA_STALL_SECONDS,
+    CAMERA_START_SECONDS,
     CONF_DEVICE_ID,
     CONF_DEVICE_NAME,
     CONF_ECODE,
@@ -52,6 +57,12 @@ class CameraBridge:
         self._proxy_tasks: set[asyncio.Task] = set()
         self._start_lock = asyncio.Lock()
         self._log_path: Path | None = None
+        self._watchdog: asyncio.Task | None = None
+        # Set while the bridge listens; proxy connections wait out a restart
+        self._ready = asyncio.Event()
+        self._viewers = 0  # proxy connections that sent PLAY
+        self._media_due = 0.0  # monotonic time the next packet is due by
+        self._last_restart = -CAMERA_RESTART_BACKOFF_SECONDS
 
     @property
     def configured(self) -> bool:
@@ -170,13 +181,22 @@ class CameraBridge:
                 except CameraBridgeError:
                     await self.async_stop()
                     raise
+                if self._watchdog is None:
+                    self._watchdog = self.hass.async_create_background_task(
+                        self._async_watchdog(),
+                        "smartlife_intercom camera stream watchdog",
+                    )
+                self._ready.set()
                 return True
             await self.async_stop()
             return False
 
     async def async_stop(self) -> None:
-        process = self._process
-        self._process = None
+        self._ready.clear()
+        watchdog, self._watchdog = self._watchdog, None
+        if watchdog is not None and watchdog is not asyncio.current_task():
+            watchdog.cancel()
+            await asyncio.gather(watchdog, return_exceptions=True)
         proxy_servers, self._proxy_servers = self._proxy_servers, []
         for proxy_server in proxy_servers:
             proxy_server.close()
@@ -186,6 +206,11 @@ class CameraBridge:
             task.cancel()
         if self._proxy_tasks:
             await asyncio.gather(*self._proxy_tasks, return_exceptions=True)
+        await self._async_stop_process()
+
+    async def _async_stop_process(self) -> None:
+        process = self._process
+        self._process = None
         if self._monitor is not None:
             monitor = self._monitor
             self._monitor = None
@@ -222,6 +247,52 @@ class CameraBridge:
                 "Smart Life intercom RTSP proxy listening on %s:%s", host, port
             )
 
+    async def _async_watchdog(self) -> None:
+        """Restarts the bridge when the stream goes silent under viewers.
+
+        The monitor sometimes stops sending mid-session while the WebRTC
+        connection stays up. The bridge doesn't notice and keeps serving the
+        dead stream, also to viewers that reconnect; a new process starts a
+        new session.
+        """
+        while self._watchdog is asyncio.current_task():
+            await asyncio.sleep(1)
+            await self._async_check_media()
+
+    async def _async_check_media(self) -> None:
+        now = time.monotonic()
+        if (
+            not self._viewers
+            or not self.running
+            or now < self._media_due
+            or now - self._last_restart < CAMERA_RESTART_BACKOFF_SECONDS
+        ):
+            return
+        LOGGER.warning(
+            "Smart Life intercom camera sent nothing for %.0f s with %s viewer(s); "
+            "restarting its bridge",
+            now - self._media_due + CAMERA_STALL_SECONDS,
+            self._viewers,
+        )
+        self._last_restart = now
+        self._ready.clear()
+        async with self._start_lock:
+            await self._async_stop_process()
+        self._media_due = time.monotonic() + CAMERA_START_SECONDS
+        if not await self.async_start():
+            LOGGER.warning(
+                "Smart Life intercom camera bridge did not come back: %s",
+                self._log_path,
+            )
+
+    def _on_play(self) -> None:
+        if not self._viewers:
+            self._media_due = time.monotonic() + CAMERA_START_SECONDS
+        self._viewers += 1
+
+    def _on_media(self) -> None:
+        self._media_due = time.monotonic() + CAMERA_STALL_SECONDS
+
     async def _async_proxy_connection(
         self,
         client_reader: asyncio.StreamReader,
@@ -231,21 +302,47 @@ class CameraBridge:
         if task is not None:
             self._proxy_tasks.add(task)
         upstream_writer: asyncio.StreamWriter | None = None
+        relays: list[asyncio.Future] = []
+        playing = False
+
+        def on_play() -> None:
+            nonlocal playing
+            if not playing:
+                playing = True
+                self._on_play()
+
         try:
+            await asyncio.wait_for(self._ready.wait(), CAMERA_START_SECONDS)
             upstream_reader, upstream_writer = await asyncio.open_connection(
                 "127.0.0.1", CAMERA_BRIDGE_PORT
             )
-            await asyncio.gather(
-                _relay_stream(client_reader, upstream_writer),
-                relay_from_bridge(upstream_reader, client_writer),
-            )
+            relays = [
+                asyncio.ensure_future(
+                    _relay_to_bridge(client_reader, upstream_writer, on_play)
+                ),
+                asyncio.ensure_future(
+                    relay_from_bridge(upstream_reader, client_writer, self._on_media)
+                ),
+            ]
+            # Either side ending ends both, so a viewer whose bridge went away
+            # reconnects at once
+            done, _ = await asyncio.wait(relays, return_when=asyncio.FIRST_COMPLETED)
+            for relay in done:
+                relay.result()
         except asyncio.CancelledError:
             raise
         except (BrokenPipeError, ConnectionResetError):
             pass  # a viewer left
+        except TimeoutError:
+            LOGGER.warning("Smart Life intercom RTSP proxy: the bridge isn't running")
         except OSError as err:
             LOGGER.warning("Smart Life intercom RTSP proxy connection failed: %s", err)
         finally:
+            if playing:
+                self._viewers -= 1
+            for relay in relays:
+                relay.cancel()
+            await asyncio.gather(*relays, return_exceptions=True)
             client_writer.close()
             if upstream_writer is not None:
                 upstream_writer.close()
@@ -274,9 +371,13 @@ def _prepare_work_dir(work_dir: Path) -> None:
     os.chmod(work_dir, 0o700)
 
 
-async def _relay_stream(
-    reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+async def _relay_to_bridge(
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+    on_play: Callable[[], None],
 ) -> None:
     while data := await reader.read(64 * 1024):
+        if b"PLAY rtsp://" in data:
+            on_play()
         writer.write(data)
         await writer.drain()
