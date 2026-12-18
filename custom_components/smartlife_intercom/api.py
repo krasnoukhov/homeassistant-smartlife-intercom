@@ -13,6 +13,10 @@ from aiohttp import ClientError, ClientSession
 
 from .const import DEFAULT_ENDPOINT, DP_LOG_SPACING_SECONDS, LOCK_CODE
 
+# Public Smart Life Android app keys, not user secrets. Published in
+# https://github.com/Apollon77/ioBroker.tuya/blob/dc8d799a9f292f573ec03ed994ab96a7ff7326f8/lib/appcloud.js#L51-L54
+# https://github.com/blakadder/tuya-uncover/blob/6f351c4f689d1dc8207ff690e190e261997ffefa/uncover.py#L42-L43
+# Signing key layout: https://github.com/nalajcie/tuya-sign-hacking
 APP_KEY = "ekmnwp9f5pnh3trdtpgy"
 APP_SECRET = "r3me7ghmxjevrvnpemwmhw3fxtacphyg"
 APP_SECRET_2 = "jfg5rs5kkmrj5mxahugvucrsvw43t48x"
