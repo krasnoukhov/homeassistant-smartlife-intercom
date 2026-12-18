@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import struct
 import sys
@@ -10,6 +11,8 @@ import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant.common import MockConfigEntry
 
 from conftest import CONFIG
@@ -20,6 +23,7 @@ from custom_components.smartlife_intercom import coordinator as coordinator_modu
 from custom_components.smartlife_intercom.api import (
     SmartLifeApi,
     SmartLifeError,
+    lock_dps,
 )
 from custom_components.smartlife_intercom.bridge import CameraBridge, _relay_to_bridge
 from custom_components.smartlife_intercom.const import (
@@ -35,29 +39,53 @@ from custom_components.smartlife_intercom.const import (
     CONF_PARTNER_IDENTITY,
     CONF_SID,
     DOMAIN,
-    LOCK_DOOR,
-    LOCK_GATE,
 )
 from custom_components.smartlife_intercom.rtsp import PcmToMuLaw, relay_from_bridge
 
 # The real one; the dp_log fixture patches the class
 GET_DP_LOG = SmartLifeApi.async_get_dp_log
 
+LOCK_DOOR = 148
+LOCK_GATE = 232
+
+
+def _dp(dp_id: int, code: str, name: str, mode: str = "rw", kind: str = "bool") -> dict:
+    return {
+        "id": dp_id,
+        "code": code,
+        "name": name,
+        "mode": mode,
+        "type": "obj",
+        "property": {"type": kind},
+    }
+
+
 DEVICE_ID = "bf00000000000000000000"
+# Trimmed from the ABLE Diamond WF-FHD's private schema
 DEVICE = {
     "devId": DEVICE_ID,
+    "productId": "d6m0i6jru5m3wmta",
     "name": "Intercom",
     "isOnline": True,
     "verSw": "V1.3.1",
     "schema": [
-        {"id": 148, "code": "accessory_lock"},
-        {"id": 232, "code": "accessory_lock2"},
+        _dp(136, "doorbell_active", "门铃-呼叫", "ro", "string"),
+        _dp(148, "accessory_lock", "Door"),
+        _dp(232, "accessory_lock2", "Gate"),
+        _dp(233, "ipc_doorlock_01", "1门开锁", kind="string"),
     ],
     "dps": {"148": False, "232": False},
 }
-DEVICE_SCHEMA_STRING = {
-    **DEVICE,
-    "schema": '[{"id":148,"code":"accessory_lock"},{"id":232,"code":"accessory_lock2"}]',
+DEVICE_SCHEMA_STRING = {**DEVICE, "schema": json.dumps(DEVICE["schema"])}
+# Another vendor's monitor: one relay, factory name
+OTHER_ID = "bf11111111111111111111"
+OTHER = {
+    "devId": OTHER_ID,
+    "productId": "otherproduct0000",
+    "name": "Intercom",
+    "isOnline": True,
+    "schema": [_dp(150, "accessory_lock", "开锁")],
+    "dps": {"150": False},
 }
 
 
@@ -127,6 +155,53 @@ async def test_intercom_discovery_accepts_schema_json_string() -> None:
     )
 
     assert await api.async_get_intercoms() == {DEVICE_ID: DEVICE_SCHEMA_STRING}
+
+
+async def test_intercom_discovery_finds_any_product_with_a_lock() -> None:
+    plug = {"productId": "plug", "schema": [_dp(1, "switch_1", "Switch")]}
+    api = SmartLifeApi(AsyncMock(), "user@example.com", "380", sid="session")
+    api._async_request = AsyncMock(
+        side_effect=[
+            [{"groupId": 1, "name": "Home"}],
+            [
+                {"devId": "plug1", "productId": "plug"},
+                {"devId": "plug2", "productId": "plug"},
+                {"devId": OTHER_ID, "productId": "otherproduct0000"},
+            ],
+            [],
+            plug,
+            OTHER,
+        ]
+    )
+
+    assert await api.async_get_intercoms() == {OTHER_ID: OTHER}
+    # The second plug shares the first one's schema, so it isn't fetched
+    fetched = [
+        c.args[1]["devId"]
+        for c in api._async_request.await_args_list
+        if c.args[0] == "tuya.m.device.get"
+    ]
+    assert fetched == ["plug1", OTHER_ID]
+
+
+def test_lock_dps_keeps_writable_bool_accessory_locks_in_code_order() -> None:
+    schema = [
+        _dp(300, "accessory_lock10", "Lock ten"),
+        _dp(232, "accessory_lock2", "Gate"),
+        _dp(148, "accessory_lock", "Door"),
+        _dp(149, "accessory_lock_state", "State"),
+        _dp(150, "accessory_lock3", "Read only", mode="ro"),
+        _dp(151, "accessory_lock4", "Text", kind="string"),
+        {"id": "x", "code": "accessory_lock5"},
+    ]
+
+    assert list(lock_dps(schema).items()) == [
+        (148, "Door"),
+        (232, "Gate"),
+        (300, "Lock ten"),
+    ]
+    assert lock_dps(json.dumps(schema)) == lock_dps(schema)
+    assert lock_dps("not json") == {}
 
 
 async def test_config_flow_uses_otp_and_finds_hidden_lock_dps(
@@ -497,6 +572,88 @@ async def test_dp_log_failure_keeps_the_intercom_up(
 
     assert hass.states.get("button.intercom_open_door").state != "unavailable"
     assert hass.states.get("event.intercom_door").state == "unknown"
+
+
+async def test_other_vendor_gets_numbered_lock_entities(hass: HomeAssistant) -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=OTHER_ID,
+        minor_version=2,
+        data={
+            "email": "user@example.com",
+            CONF_COUNTRY_CODE: "380",
+            CONF_SID: "session",
+            CONF_ENDPOINT: "https://a1.tuyaeu.com/api.json",
+            CONF_DEVICE_ID: OTHER_ID,
+            CONF_DEVICE_NAME: "Intercom",
+        },
+    )
+    entry.add_to_hass(hass)
+    publish = AsyncMock(return_value=True)
+    with (
+        patch.object(SmartLifeApi, "async_get_device", new=AsyncMock(return_value=OTHER)),
+        patch.object(SmartLifeApi, "async_publish_dp", new=publish),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        await hass.services.async_call(
+            "button", "press", {"entity_id": "button.intercom_open_lock_1"}, blocking=True
+        )
+
+    assert [c.args[1:] for c in publish.await_args_list] == [(150, True)]
+    assert hass.states.get("button.intercom_open_lock_1").attributes["friendly_name"] == (
+        "Intercom Open lock 1"
+    )
+    assert hass.states.get("event.intercom_lock_1") is not None
+    [device] = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    assert (device.manufacturer, device.model, device.model_id) == (
+        "Tuya",
+        None,
+        "otherproduct0000",
+    )
+
+
+async def test_upgrade_keeps_renamed_lock_entities(hass: HomeAssistant) -> None:
+    entry = _lock_entry(hass)
+    registry = er.async_get(hass)
+    old = {
+        f"{DEVICE_ID}_148_open_door": "button.hall_open_entrance",
+        f"{DEVICE_ID}_232_open_gate": "button.hall_open_gate_unused",
+        f"{DEVICE_ID}_148_door_command": "event.hall_entrance",
+        f"{DEVICE_ID}_232_gate_command": "event.hall_gate_unused",
+        f"{DEVICE_ID}_live": "camera.hall_live",
+    }
+    for unique_id, entity_id in old.items():
+        domain, object_id = entity_id.split(".")
+        registry.async_get_or_create(
+            domain,
+            DOMAIN,
+            unique_id,
+            config_entry=entry,
+            suggested_object_id=object_id,
+        )
+    with patch.object(
+        SmartLifeApi, "async_get_device", new=AsyncMock(return_value=DEVICE)
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.minor_version == 2
+    assert {
+        e.unique_id: e.entity_id
+        for e in er.async_entries_for_config_entry(registry, entry.entry_id)
+    } == {
+        f"{DEVICE_ID}_148_open": "button.hall_open_entrance",
+        f"{DEVICE_ID}_232_open": "button.hall_open_gate_unused",
+        f"{DEVICE_ID}_148_command": "event.hall_entrance",
+        f"{DEVICE_ID}_232_command": "event.hall_gate_unused",
+        f"{DEVICE_ID}_live": "camera.hall_live",
+    }
+    assert hass.states.get("button.hall_open_entrance").attributes["friendly_name"] == (
+        "Intercom Open door"
+    )
+    [device] = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    assert (device.manufacturer, device.model) == ("ABLE", "Diamond WF-FHD")
 
 
 async def test_camera_entity_uses_loopback_rtsp(hass: HomeAssistant) -> None:

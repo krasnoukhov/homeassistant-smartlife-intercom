@@ -1,9 +1,9 @@
 from typing import Final
 
 DOMAIN: Final = "smartlife_intercom"
-MANUFACTURER: Final = "ABLE / Tuya"
-MODEL: Final = "Diamond WF-FHD"
-MODEL_ID: Final = "d6m0i6jru5m3wmta"
+MANUFACTURER: Final = "Tuya"
+# Tested products: (manufacturer, model) by Tuya product id
+KNOWN_PRODUCTS: Final = {"d6m0i6jru5m3wmta": ("ABLE", "Diamond WF-FHD")}
 
 CONF_COUNTRY_CODE: Final = "country_code"
 CONF_DEVICE_ID: Final = "device_id"
@@ -35,9 +35,9 @@ CAMERA_PHONE_DEVICE_ID: Final = "a" * 44
 CAMERA_CHANNEL_KEY: Final = "071d81fa"
 CAMERA_PACKAGE: Final = "com.tuya.smartlife"
 
-LOCK_DOOR: Final = 148
-LOCK_GATE: Final = 232
-LOCK_DPS: Final = frozenset((LOCK_DOOR, LOCK_GATE))
+# Writable bool DPs with this code prefix are entrance relays. Smart Life's
+# sharing API hides them, so the official Tuya integration can't use them.
+LOCK_CODE: Final = "accessory_lock"
 
 # The monitor reports a lock DP back (false) within a second of getting a
 # write, call or not; that report is the only acknowledgement. It shows up in

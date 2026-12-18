@@ -1,0 +1,14 @@
+{
+  "entity": {
+    "button": {
+      "open_door": { "default": "mdi:door-open" },
+      "open_gate": { "default": "mdi:gate-open" },
+      "open_lock": { "default": "mdi:lock-open-variant" }
+    },
+    "event": {
+      "door": { "default": "mdi:door" },
+      "gate": { "default": "mdi:gate" },
+      "lock": { "default": "mdi:lock" }
+    }
+  }
+}

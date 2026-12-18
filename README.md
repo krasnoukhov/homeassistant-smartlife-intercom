@@ -1,14 +1,16 @@
 # Smart Life Intercom for Home Assistant
 
-Home Assistant custom integration for the ABLE Diamond WF-FHD intercom used
-through Tuya Smart Life.
+Home Assistant custom integration for Tuya Smart Life video intercoms whose
+entrance relays are hidden from the official Tuya integration. It finds any
+monitor with `accessory_lock` DPs in its private schema; it is tested with the
+ABLE Diamond WF-FHD.
 
 The official Tuya integration exposes the camera and ring events but not the
 monitor's hidden entrance relays. It also cannot use the monitor's Smart Life
 P2P camera stream through Home Assistant. This integration adds:
 
 - OTP-based Smart Life login and reauthentication
-- button entities for the two private relay DPs
+- a button for each private relay DP
 - event entities that say whether the monitor got each press, and catch opens
   from the monitor's screen or the Smart Life app
 - a local live camera entity using Smart Life's WebRTC/P2P path
@@ -30,7 +32,7 @@ flowchart LR
     SL -->|SID, ecode, partner identity| HA[SmartLifeApi]
 
     HA -->|poll device and DP log every 60 s| SL
-    HA -->|button DP 148 or 232| SL
+    HA -->|button: one accessory_lock DP| SL
     HA -->|read DP log after a press| SL
     SL -->|cloud command| M[Intercom monitor]
 
@@ -56,8 +58,8 @@ implements the Home Assistant config flow:
    `thing.m.user.email.code.login`.
 4. The resulting `sid`, `ecode`, `partnerIdentity`, and mobile API endpoint are
    stored in the Home Assistant config entry.
-5. The flow lists homes and devices, selects an ABLE Diamond WF-FHD monitor,
-   reads its private schema, and verifies that DPs 148 and 232 exist.
+5. The flow lists homes and devices, reads each product's private schema
+   once, and offers the devices that have at least one relay DP (below).
 
 No Smart Life password is stored. Reconfigure and reauthentication use the
 same OTP flow.
@@ -79,13 +81,22 @@ flow.
 
 ### 3. Entrance controls
 
-The monitor exposes two relay DPs that are absent from the normal public HA
-device specification:
+Relay DPs are absent from the public device specification that the official
+Tuya integration reads. [`lock_dps`](custom_components/smartlife_intercom/api.py)
+takes every writable bool DP whose code is `accessory_lock` or
+`accessory_lock<N>`, in code order. Each one gets a button and an event entity,
+unique by DP id. The vendor's DP names `Door` and `Gate` get translated names;
+any other name (often the factory Chinese one) becomes `Lock <N>`.
 
-| DP | Smart Life code | Purpose |
+The ABLE Diamond WF-FHD has two:
+
+| DP | Smart Life code | Vendor name |
 | --- | --- | --- |
-| `148` | `accessory_lock` | Main entrance relay |
-| `232` | `accessory_lock2` | Secondary/test relay |
+| `148` | `accessory_lock` | Door |
+| `232` | `accessory_lock2` | Gate |
+
+Its schema also has `ipc_doorlock_01`/`02`, string DPs named "door 1/2
+unlock". Their payload format is unknown, so they're unused.
 
 [`SmartLifeIntercomButton`](custom_components/smartlife_intercom/button.py)
 publishes exactly one value with
@@ -106,10 +117,9 @@ JSON-encoded string, not an object. Those details are significant: omitting
 Smart Life to reject or ignore the command.
 
 Setup, discovery, and polling never send a relay command. Only pressing a
-button calls the publish path. In the current installation, DP 148 controls
-the apartment complex ground-floor entrance and works while an intercom
-connection is active; DP 232 clicks an otherwise unused relay and is kept for
-testing.
+button calls the publish path. On the tested ABLE monitor, DP 148 opens the
+building entrance while an intercom call is active; DP 232 clicks a relay that
+may have nothing wired to it.
 
 ### 4. Command acknowledgement
 
@@ -211,29 +221,26 @@ executable can be started.
 - Smart Life SID/ecode/partner credentials remain in the HA config entry.
 - Camera startup is local; Smart Life cloud/P2P is used for the media session.
 - Setup and coordinator refreshes never activate either relay.
-- A button press publishes exactly one DP command: `148` for Door or `232`
-  for Gate.
+- A button press publishes exactly one DP command, for that button's relay.
 - The bridge accepts no public connection and does not expose an
   unauthenticated LAN stream.
 - The monitor's Smart Life cloud/P2P service is still required; this is not a
   direct LAN integration.
-- The Door relay requires an active intercom media connection in the current
-  hardware setup.
-
-The Gate output is retained for hardware testing; it may not be connected to a
-physical lock.
+- On the ABLE monitor the Door relay requires an active intercom call.
 
 ## Limitations
 
 - The integration relies on reverse-engineered Smart Life mobile API/P2P
   behavior and can break if Tuya changes it.
 - The camera bridge binary is Linux AMD64 only.
-- The current integration targets the ABLE Diamond WF-FHD product ID.
+- Only the ABLE Diamond WF-FHD is tested. Other monitors with
+  `accessory_lock` DPs get buttons and events; the camera relay assumes the
+  ABLE's HEVC video and PCM16 audio.
 - Live video requires an Internet/P2P session even though the RTSP output is
   local.
 - Nothing confirms that a door opened. The `received` event means the monitor
   got the command; the entrance still opens only during a call.
-- DP 148 currently requires an active intercom media connection.
+- On the ABLE monitor, DP 148 opens only during a call.
 
 ## Development
 
@@ -247,7 +254,8 @@ All code changes to `main` must go through a pull request. Do not commit config
 entries, OTP values, SID/ecode data, or real device IDs.
 
 The test suite covers OTP/configure/reconfigure flows, private-schema
-discovery, exact DP request shape, button failures, press acknowledgement and
+discovery for any product with relay DPs, entity naming and the 1.2 unique ID
+migration, exact DP request shape, button failures, press acknowledgement and
 external opens from the DP log, and loopback RTSP source selection.
 
 ## Third-party software

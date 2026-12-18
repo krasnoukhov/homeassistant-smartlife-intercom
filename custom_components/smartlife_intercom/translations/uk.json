@@ -38,7 +38,7 @@
     "error": {
       "cannot_connect": "Не вдається підключитися до Smart Life.",
       "invalid_otp": "Код неправильний або протермінований.",
-      "no_devices": "Домофон із кнопками Door і Gate не знайдено."
+      "no_devices": "Домофон із керуванням замком не знайдено."
     },
     "abort": {
       "already_configured": "Цей домофон уже підключено.",
@@ -57,6 +57,9 @@
       },
       "open_gate": {
         "name": "Відчинити ворота"
+      },
+      "open_lock": {
+        "name": "Відчинити замок {number}"
       }
     },
     "event": {
@@ -74,6 +77,18 @@
       },
       "gate": {
         "name": "Ворота",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "received": "Монітор отримав",
+              "not_received": "Не дійшло",
+              "external": "З монітора або додатку"
+            }
+          }
+        }
+      },
+      "lock": {
+        "name": "Замок {number}",
         "state_attributes": {
           "event_type": {
             "state": {
