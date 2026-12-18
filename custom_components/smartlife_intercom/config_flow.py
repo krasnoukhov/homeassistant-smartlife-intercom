@@ -30,6 +30,7 @@ from .const import (
 
 class SmartLifeIntercomConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
+    MINOR_VERSION = 2
 
     def __init__(self) -> None:
         self._api: SmartLifeApi | None = None

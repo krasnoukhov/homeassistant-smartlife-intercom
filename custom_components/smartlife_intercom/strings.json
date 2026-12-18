@@ -38,7 +38,7 @@
     "error": {
       "cannot_connect": "Cannot reach Smart Life.",
       "invalid_otp": "The code is invalid or expired.",
-      "no_devices": "No intercom with Door and Gate controls was found."
+      "no_devices": "No intercom with lock controls was found."
     },
     "abort": {
       "already_configured": "This intercom is already configured.",
@@ -57,6 +57,9 @@
       },
       "open_gate": {
         "name": "Open gate"
+      },
+      "open_lock": {
+        "name": "Open lock {number}"
       }
     },
     "event": {
@@ -74,6 +77,18 @@
       },
       "gate": {
         "name": "Gate",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "received": "Received by the monitor",
+              "not_received": "Not received",
+              "external": "From the monitor or the app"
+            }
+          }
+        }
+      },
+      "lock": {
+        "name": "Lock {number}",
         "state_attributes": {
           "event_type": {
             "state": {

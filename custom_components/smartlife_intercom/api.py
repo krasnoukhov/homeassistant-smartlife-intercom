@@ -11,7 +11,7 @@ from typing import Any
 
 from aiohttp import ClientError, ClientSession
 
-from .const import DEFAULT_ENDPOINT, DP_LOG_SPACING_SECONDS, LOCK_DPS, MODEL_ID
+from .const import DEFAULT_ENDPOINT, DP_LOG_SPACING_SECONDS, LOCK_CODE
 
 APP_KEY = "ekmnwp9f5pnh3trdtpgy"
 APP_SECRET = "r3me7ghmxjevrvnpemwmhw3fxtacphyg"
@@ -133,16 +133,18 @@ class SmartLifeApi:
         )
 
         found: dict[str, dict[str, Any]] = {}
+        # A product's devices share its schema, so one lockless device rules out the rest
+        lockless: set[str] = set()
         for device in devices:
-            if device.get("productId") != MODEL_ID:
-                continue
             device_id = device.get("devId") or device.get("id")
-            if not device_id:
+            product_id = device.get("productId")
+            if not device_id or product_id in lockless:
                 continue
             detail = await self.async_get_device(str(device_id))
-            supported = _schema_ids(detail.get("schema"))
-            if LOCK_DPS <= supported:
+            if lock_dps(detail.get("schema")):
                 found[str(device_id)] = detail
+            elif product_id:
+                lockless.add(product_id)
         return found
 
     async def async_get_device(self, device_id: str) -> dict[str, Any]:
@@ -281,19 +283,36 @@ def _normalise_endpoint(endpoint: str) -> str:
     return endpoint if endpoint.endswith("/api.json") else f"{endpoint}/api.json"
 
 
-def _schema_ids(schema: Any) -> set[int]:
+def lock_dps(schema: Any) -> dict[int, str]:
+    """Entrance relays in a device schema, in code order: DP id -> the vendor's name."""
     if isinstance(schema, str):
         try:
             schema = json.loads(schema)
         except (TypeError, json.JSONDecodeError):
-            return set()
+            return {}
     if not isinstance(schema, list):
-        return set()
-    return {
-        int(item["id"])
-        for item in schema
-        if isinstance(item, dict) and str(item.get("id", "")).isdigit()
-    }
+        return {}
+    locks = sorted(
+        (item for item in schema if _is_lock(item)),
+        # accessory_lock, accessory_lock2, ..., accessory_lock10
+        key=lambda item: (len(item["code"]), item["code"]),
+    )
+    return {int(item["id"]): str(item.get("name") or "").strip() for item in locks}
+
+
+def _is_lock(item: Any) -> bool:
+    if not isinstance(item, dict) or not str(item.get("id", "")).isdigit():
+        return False
+    code = str(item.get("code") or "")
+    suffix = code.removeprefix(LOCK_CODE)
+    prop = item.get("property")
+    return (
+        code.startswith(LOCK_CODE)
+        and (not suffix or suffix.isdigit())
+        and "w" in str(item.get("mode") or "")
+        and isinstance(prop, dict)
+        and prop.get("type") == "bool"
+    )
 
 
 def _signature(params: dict[str, Any]) -> str:

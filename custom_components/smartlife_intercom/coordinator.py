@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections import defaultdict
 from collections.abc import Callable
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
@@ -11,13 +12,14 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import (
     SmartLifeApi,
     SmartLifeAuthError,
     SmartLifeError,
-    _schema_ids,
+    lock_dps,
 )
 from .const import (
     ACK_POLL_SECONDS,
@@ -25,13 +27,15 @@ from .const import (
     ACK_TIMEOUT_SECONDS,
     CONF_COUNTRY_CODE,
     CONF_DEVICE_ID,
+    CONF_DEVICE_NAME,
     CONF_ENDPOINT,
     CONF_SID,
     DOMAIN,
     EVENT_EXTERNAL,
     EVENT_NOT_RECEIVED,
     EVENT_RECEIVED,
-    LOCK_DPS,
+    KNOWN_PRODUCTS,
+    MANUFACTURER,
     UPDATE_INTERVAL_SECONDS,
 )
 
@@ -61,9 +65,12 @@ class SmartLifeIntercomCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.config_entry = config_entry
         self.device_id = config_entry.data[CONF_DEVICE_ID]
         self.bridge: CameraBridge | None = None
+        # Lock DP -> name, from the schema
+        self.locks: dict[int, str] = {}
         # Log reports up to this time per DP are handled; older ones never fire
-        self._handled = dict.fromkeys(LOCK_DPS, int(time.time()))
-        self._pending: dict[int, list[float]] = {dp: [] for dp in LOCK_DPS}
+        self._since = int(time.time())
+        self._handled: dict[int, int] = {}
+        self._pending: defaultdict[int, list[float]] = defaultdict(list)
         self._ack_lock = asyncio.Lock()
         self._lock_listeners: list[LockListener] = []
         self.api = SmartLifeApi(
@@ -81,9 +88,9 @@ class SmartLifeIntercomCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise ConfigEntryAuthFailed from err
         except SmartLifeError as err:
             raise UpdateFailed(str(err)) from err
-        schema_ids = _schema_ids(device.get("schema"))
-        if LOCK_DPS - schema_ids:
+        if not (locks := lock_dps(device.get("schema"))):
             raise UpdateFailed("Intercom lock controls are missing from Smart Life")
+        self.locks = locks
         # Catches opens from the monitor's screen or the Smart Life app
         await self._async_check_acks()
         return device
@@ -117,12 +124,14 @@ class SmartLifeIntercomCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_check_acks(self) -> None:
         async with self._ack_lock:
             try:
-                reports = await self.api.async_get_dp_log(self.device_id, LOCK_DPS)
+                reports = await self.api.async_get_dp_log(self.device_id, self.locks)
             except SmartLifeError as err:
                 LOGGER.debug("Could not read the intercom's DP log: %s", err)
                 return
             for dp_id, at in sorted(reports, key=lambda report: report[1]):
-                if dp_id not in self._handled or at <= self._handled[dp_id]:
+                if dp_id not in self.locks or at <= self._handled.get(
+                    dp_id, self._since
+                ):
                     continue
                 self._handled[dp_id] = at
                 pending = self._pending[dp_id]
@@ -136,6 +145,19 @@ class SmartLifeIntercomCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     ) -> None:
         for listener in list(self._lock_listeners):
             listener(dp_id, event_type, pressed, at)
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        product_id = (self.data or {}).get("productId")
+        manufacturer, model = KNOWN_PRODUCTS.get(product_id, (MANUFACTURER, None))
+        return DeviceInfo(
+            identifiers={("tuya", self.device_id)},
+            manufacturer=manufacturer,
+            model=model,
+            model_id=product_id,
+            name=self.config_entry.data[CONF_DEVICE_NAME],
+            sw_version=(self.data or {}).get("verSw"),
+        )
 
     async def async_ensure_bridge(self) -> bool:
         if self.bridge is None:

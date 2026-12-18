@@ -1,46 +1,16 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
-
-from homeassistant.components.button import ButtonEntity, ButtonEntityDescription
+from homeassistant.components.button import ButtonEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .api import SmartLifeAuthError, SmartLifeError
-from .const import (
-    CONF_DEVICE_NAME,
-    DOMAIN,
-    LOCK_DOOR,
-    LOCK_GATE,
-    MANUFACTURER,
-    MODEL,
-)
+from .const import DOMAIN
 from .coordinator import SmartLifeIntercomConfigEntry, SmartLifeIntercomCoordinator
+from .entity import SmartLifeIntercomLockEntity
 
 PARALLEL_UPDATES = 1
-
-
-@dataclass(frozen=True, kw_only=True)
-class SmartLifeIntercomButtonDescription(ButtonEntityDescription):
-    dp_id: int
-
-
-BUTTONS = (
-    SmartLifeIntercomButtonDescription(
-        key="open_door",
-        name="Open door",
-        icon="mdi:door-open",
-        dp_id=LOCK_DOOR,
-    ),
-    SmartLifeIntercomButtonDescription(
-        key="open_gate",
-        name="Open gate",
-        icon="mdi:gate-open",
-        dp_id=LOCK_GATE,
-    ),
-)
 
 
 async def async_setup_entry(
@@ -50,46 +20,18 @@ async def async_setup_entry(
 ) -> None:
     coordinator = entry.runtime_data
     async_add_entities(
-        SmartLifeIntercomButton(coordinator, description)
-        for description in BUTTONS
+        SmartLifeIntercomButton(coordinator, dp_id) for dp_id in coordinator.locks
     )
 
 
-class SmartLifeIntercomButton(
-    CoordinatorEntity[SmartLifeIntercomCoordinator], ButtonEntity
-):
-    entity_description: SmartLifeIntercomButtonDescription
-    _attr_has_entity_name = True
-
-    def __init__(
-        self,
-        coordinator: SmartLifeIntercomCoordinator,
-        description: SmartLifeIntercomButtonDescription,
-    ) -> None:
-        super().__init__(coordinator)
-        self.entity_description = description
-        self._attr_unique_id = (
-            f"{coordinator.device_id}_{description.dp_id}_{description.key}"
-        )
-
-        device = coordinator.data
-        self._attr_device_info = {
-            "identifiers": {("tuya", coordinator.device_id)},
-            "manufacturer": MANUFACTURER,
-            "model": MODEL,
-            "name": coordinator.config_entry.data[CONF_DEVICE_NAME],
-            "sw_version": device.get("verSw"),
-        }
-
-    @property
-    def available(self) -> bool:
-        return super().available and bool(
-            (self.coordinator.data or {}).get("isOnline")
-        )
+class SmartLifeIntercomButton(SmartLifeIntercomLockEntity, ButtonEntity):
+    def __init__(self, coordinator: SmartLifeIntercomCoordinator, dp_id: int) -> None:
+        super().__init__(coordinator, dp_id, "open_")
+        self._attr_unique_id = f"{coordinator.device_id}_{dp_id}_open"
 
     async def async_press(self) -> None:
         try:
-            await self.coordinator.async_open(self.entity_description.dp_id)
+            await self.coordinator.async_open(self.dp_id)
         except SmartLifeAuthError as err:
             self.hass.config_entries.async_start_reauth(
                 self.coordinator.config_entry
