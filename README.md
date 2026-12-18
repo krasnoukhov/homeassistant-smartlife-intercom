@@ -221,6 +221,24 @@ work directory and log are under:
 /config/.storage/smartlife_intercom_camera/<config entry id>/
 ```
 
+### 6. SD card
+
+When the schema has Tuya's standard camera DPs `sd_status` and `sd_storge`,
+the integration adds diagnostic sensors from the 60 s poll:
+
+| Entity | DP | Value |
+| --- | --- | --- |
+| SD card | `sd_status` | `normal`, `abnormal`, `insufficient_space`, `formatting`, `no_card` |
+| SD card capacity, SD card free space | `sd_storge` | from its `total\|used\|free` KiB string; unknown without a card |
+
+**Format SD card** (`sd_format`) erases the card. It is disabled by default
+and unavailable while the monitor reports no card. With a 16 GB card the
+ABLE reports `15538176|1113088|14425088`: 14.82 GiB total, 13.76 GiB free,
+the same as the Smart Life app's storage page. Formatting is untested.
+
+The ABLE also advertises a 720×576 sub-stream. The monitor accepts a WebRTC
+offer for it but sends no media, so the camera always uses the 1080p stream.
+
 ## Installation
 
 Add `https://github.com/krasnoukhov/homeassistant-smartlife-intercom` to HACS
@@ -247,6 +265,7 @@ camera start needs access to github.com.
 - Camera startup is local; Smart Life cloud/P2P is used for the media session.
 - Setup and coordinator refreshes never activate either relay.
 - A button press publishes exactly one DP command, for that button's relay.
+- **Format SD card** is disabled by default; pressing it erases the card.
 - The bridge accepts no public connection and does not expose an
   unauthenticated LAN stream.
 - The monitor's Smart Life cloud/P2P service is still required; this is not a
@@ -288,7 +307,8 @@ entries, OTP values, SID/ecode data, or real device IDs.
 The test suite covers OTP/configure/reconfigure flows, private-schema
 discovery for any product with relay DPs, entity naming and the 1.2 unique ID
 migration, exact DP request shape, button failures, press acknowledgement and
-external opens from the DP log, and loopback RTSP source selection.
+external opens from the DP log, SD card sensors and formatting, and loopback
+RTSP source selection.
 
 ## Third-party software
 

@@ -60,6 +60,9 @@
       },
       "open_lock": {
         "name": "Відчинити замок {number}"
+      },
+      "format_sd_card": {
+        "name": "Форматувати SD-карту"
       }
     },
     "event": {
@@ -99,6 +102,24 @@
           }
         }
       }
+    },
+    "sensor": {
+      "sd_card": {
+        "name": "SD-карта",
+        "state": {
+          "normal": "Справна",
+          "abnormal": "Несправна",
+          "insufficient_space": "Мало місця",
+          "formatting": "Форматується",
+          "no_card": "Немає карти"
+        }
+      },
+      "sd_capacity": {
+        "name": "Обсяг SD-карти"
+      },
+      "sd_free": {
+        "name": "Вільно на SD-карті"
+      }
     }
   },
   "exceptions": {
@@ -107,6 +128,9 @@
     },
     "open_failed": {
       "message": "Не вдалося відправити команду відчинення: {error}"
+    },
+    "format_failed": {
+      "message": "Не вдалося надіслати команду форматування: {error}"
     }
   }
 }

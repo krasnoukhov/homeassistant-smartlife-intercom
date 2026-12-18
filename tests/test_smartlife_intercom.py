@@ -26,6 +26,7 @@ from custom_components.smartlife_intercom import (
 from custom_components.smartlife_intercom.api import (
     SmartLifeApi,
     SmartLifeError,
+    dp_ids,
     lock_dps,
 )
 from custom_components.smartlife_intercom.bridge import (
@@ -85,6 +86,17 @@ DEVICE = {
     "dps": {"148": False, "232": False},
 }
 DEVICE_SCHEMA_STRING = {**DEVICE, "schema": json.dumps(DEVICE["schema"])}
+# The ABLE's SD card DPs, as reported with a 16 GB card in it
+DEVICE_SD = {
+    **DEVICE,
+    "schema": [
+        *DEVICE["schema"],
+        _dp(109, "sd_storge", "获取存储卡容量", "ro", "string"),
+        _dp(110, "sd_status", "存储卡状态", "ro", "value"),
+        _dp(111, "sd_format", "存储卡格式化"),
+    ],
+    "dps": {**DEVICE["dps"], "109": "15538176|1113088|14425088", "110": 1},
+}
 # Another vendor's monitor: one relay, factory name
 OTHER_ID = "bf11111111111111111111"
 OTHER = {
@@ -209,6 +221,14 @@ def test_lock_dps_keeps_writable_bool_accessory_locks_in_code_order() -> None:
     ]
     assert lock_dps(json.dumps(schema)) == lock_dps(schema)
     assert lock_dps("not json") == {}
+
+
+def test_dp_ids_maps_codes_to_ids() -> None:
+    schema = [_dp(110, "sd_status", "", "ro", "value"), {"id": "x", "code": "bad"}]
+
+    assert dp_ids(schema) == {"sd_status": 110}
+    assert dp_ids(json.dumps(schema)) == dp_ids(schema)
+    assert dp_ids(None) == {}
 
 
 async def test_config_flow_uses_otp_and_finds_hidden_lock_dps(
@@ -612,6 +632,85 @@ async def test_other_vendor_gets_numbered_lock_entities(hass: HomeAssistant) -> 
         None,
         "otherproduct0000",
     )
+
+
+async def test_sd_card_entities_follow_the_monitor(hass: HomeAssistant) -> None:
+    entry = _lock_entry(hass)
+    get_device = AsyncMock(return_value=DEVICE_SD)
+    with patch.object(SmartLifeApi, "async_get_device", new=get_device):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        assert hass.states.get("sensor.intercom_sd_card").state == "normal"
+        capacity = hass.states.get("sensor.intercom_sd_card_capacity")
+        assert capacity.attributes["unit_of_measurement"] == "GiB"
+        assert float(capacity.state) == pytest.approx(14.82, abs=0.01)
+        free = hass.states.get("sensor.intercom_sd_card_free_space")
+        assert float(free.state) == pytest.approx(13.76, abs=0.01)
+        # Erases the card: off until someone turns it on
+        button = er.async_get(hass).async_get("button.intercom_format_sd_card")
+        assert button.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+
+        get_device.return_value = {
+            **DEVICE_SD,
+            "dps": {**DEVICE_SD["dps"], "109": "0|0|0", "110": 5},
+        }
+        await entry.runtime_data.async_refresh()
+        await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.intercom_sd_card").state == "no_card"
+    assert hass.states.get("sensor.intercom_sd_card_capacity").state == "unknown"
+
+
+async def test_no_sd_card_entities_without_its_dps(hass: HomeAssistant) -> None:
+    entry = _lock_entry(hass)
+    with patch.object(
+        SmartLifeApi, "async_get_device", new=AsyncMock(return_value=DEVICE)
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert hass.states.async_entity_ids("sensor") == []
+    assert er.async_get(hass).async_get("button.intercom_format_sd_card") is None
+
+
+async def test_format_button_publishes_only_sd_format(hass: HomeAssistant) -> None:
+    entry = _lock_entry(hass)
+    er.async_get(hass).async_get_or_create(
+        "button",
+        DOMAIN,
+        f"{DEVICE_ID}_sd_format",
+        config_entry=entry,
+        suggested_object_id="intercom_format_sd_card",
+    )
+    get_device = AsyncMock(return_value=DEVICE_SD)
+    publish = AsyncMock(return_value=True)
+    with (
+        patch.object(SmartLifeApi, "async_get_device", new=get_device),
+        patch.object(SmartLifeApi, "async_publish_dp", new=publish),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        polls = get_device.await_count
+        await hass.services.async_call(
+            "button",
+            "press",
+            {"entity_id": "button.intercom_format_sd_card"},
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+
+        assert [c.args[1:] for c in publish.await_args_list] == [(111, True)]
+        assert get_device.await_count == polls + 1
+
+        get_device.return_value = {
+            **DEVICE_SD,
+            "dps": {**DEVICE_SD["dps"], "110": 5},
+        }
+        await entry.runtime_data.async_refresh()
+        await hass.async_block_till_done()
+
+    assert hass.states.get("button.intercom_format_sd_card").state == "unavailable"
 
 
 async def test_upgrade_keeps_renamed_lock_entities(hass: HomeAssistant) -> None:

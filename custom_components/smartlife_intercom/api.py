@@ -275,17 +275,31 @@ def _normalise_endpoint(endpoint: str) -> str:
     return endpoint if endpoint.endswith("/api.json") else f"{endpoint}/api.json"
 
 
-def lock_dps(schema: Any) -> dict[int, str]:
-    """Entrance relays in a device schema, in code order: DP id -> the vendor's name."""
+def schema_items(schema: Any) -> list[Any]:
+    """A device schema's DP items; Smart Life sends it as a list or a JSON string."""
     if isinstance(schema, str):
         try:
             schema = json.loads(schema)
         except (TypeError, json.JSONDecodeError):
-            return {}
-    if not isinstance(schema, list):
-        return {}
+            return []
+    return schema if isinstance(schema, list) else []
+
+
+def dp_ids(schema: Any) -> dict[str, int]:
+    """DP code -> id."""
+    return {
+        str(item["code"]): int(item["id"])
+        for item in schema_items(schema)
+        if isinstance(item, dict)
+        and item.get("code")
+        and str(item.get("id", "")).isdigit()
+    }
+
+
+def lock_dps(schema: Any) -> dict[int, str]:
+    """Entrance relays in a device schema, in code order: DP id -> the vendor's name."""
     locks = sorted(
-        (item for item in schema if _is_lock(item)),
+        (item for item in schema_items(schema) if _is_lock(item)),
         # accessory_lock, accessory_lock2, ..., accessory_lock10
         key=lambda item: (len(item["code"]), item["code"]),
     )

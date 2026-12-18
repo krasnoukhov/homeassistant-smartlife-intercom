@@ -59,6 +59,19 @@ ACK_TIMEOUT_SECONDS: Final = 15
 ACK_SKEW_SECONDS: Final = 2
 DP_LOG_SPACING_SECONDS: Final = 1.5
 
+# Tuya's standard camera SD card DPs. sd_storge (sic) is "total|used|free" in KiB.
+SD_STATUS_CODE: Final = "sd_status"
+SD_STORAGE_CODE: Final = "sd_storge"
+SD_FORMAT_CODE: Final = "sd_format"
+SD_STATUSES: Final = {
+    1: "normal",
+    2: "abnormal",
+    3: "insufficient_space",
+    4: "formatting",
+    5: "no_card",
+}
+SD_NO_CARD: Final = 5
+
 EVENT_RECEIVED: Final = "received"
 EVENT_NOT_RECEIVED: Final = "not_received"
 EVENT_EXTERNAL: Final = "external"
