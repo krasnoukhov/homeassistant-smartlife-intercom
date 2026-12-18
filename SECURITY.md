@@ -1,9 +1,8 @@
 # Security
 
-Do not report private session credentials, OTP codes, device keys, or
-Home Assistant config-entry contents in issues or pull requests.
+Report a vulnerability privately with **Report a vulnerability** on this
+repository's **Security** tab, not in a public issue.
 
-For a vulnerability affecting the private integration, contact the repository
-owner directly and revoke affected Smart Life credentials through the
-integration's reauthentication flow.
-
+Never post Smart Life session data (`sid`, `ecode`, partner identity), OTP
+codes, device ids or keys, or Home Assistant config entry contents in issues
+or pull requests.

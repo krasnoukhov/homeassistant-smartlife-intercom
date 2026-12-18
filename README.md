@@ -1,9 +1,9 @@
 # Smart Life Intercom for Home Assistant
 
-Home Assistant custom integration for Tuya Smart Life video intercoms whose
-entrance relays are hidden from the official Tuya integration. It finds any
-monitor with `accessory_lock` DPs in its private schema; it is tested with the
-ABLE Diamond WF-FHD.
+Unofficial Home Assistant custom integration for Tuya Smart Life video
+intercoms whose entrance relays are hidden from the official Tuya integration.
+It finds any monitor with `accessory_lock` DPs in its private schema; it is
+tested with the ABLE Diamond WF-FHD.
 
 The official Tuya integration exposes the camera and ring events but not the
 monitor's hidden entrance relays. It also cannot use the monitor's Smart Life
@@ -19,10 +19,20 @@ P2P camera stream through Home Assistant. This integration adds:
 - HEVC video and PCMU audio for Home Assistant (WebRTC carries the audio;
   HLS drops it)
 
-> [!NOTE]
-> This is a private custom integration, not an official Tuya or Home Assistant
-> integration. It uses the Smart Life mobile API and P2P protocol, which are
-> private, undocumented, and subject to change.
+> [!IMPORTANT]
+> This is a community project. It is not affiliated with or endorsed by Tuya,
+> Smart Life, ABLE or Home Assistant; their names only say what it works with.
+>
+> - It signs in as the Smart Life Android app and uses that app's private,
+>   undocumented API and P2P protocol. Tuya can change or block them at any
+>   time, and this use may go against Smart Life's terms of service. Use it
+>   at your own risk.
+> - Its buttons drive real entrance relays. Find out what each one opens
+>   before you press it or put it in an automation.
+> - The camera runs a bridge binary built from a fork of a third-party
+>   project. It is downloaded from a pinned GitHub release and checked
+>   against its SHA-256 (see [Third-party software](#third-party-software)).
+> - It comes with no warranty; see [LICENSE](LICENSE).
 
 ## How it works
 
@@ -248,6 +258,9 @@ camera start needs access to github.com.
 - The integration relies on reverse-engineered Smart Life mobile API/P2P
   behavior and can break if Tuya changes it.
 - The camera bridge runs on Linux amd64 and arm64 only.
+- Only an account in Tuya's EU data center is tested. Sign-in starts at
+  `a1.tuyaeu.com` and then switches to the data center Smart Life returns, but
+  accounts in other regions may not get that far.
 - Only the ABLE Diamond WF-FHD is tested. Other monitors with
   `accessory_lock` DPs get buttons and events; the camera relay assumes the
   ABLE's HEVC video and PCM16 audio.
