@@ -9,7 +9,7 @@ dependencies = []
 [dependency-groups]
 dev = [
   { include-group = "lint" },
-  "pytest-homeassistant==2026.12.2",
+  "pytest-homeassistant==2026.12.3",
   # The camera platform imports camera and stream, which need these
   "av",
   "numpy",
