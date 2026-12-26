@@ -46,6 +46,23 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "frozen": {
+        "name": "Завис",
+        "state_attributes": {
+          "reason": {
+            "name": "Причина",
+            "state": {
+              "ring": "Дзвінок без фото",
+              "video": "Немає відео"
+            }
+          },
+          "since": {
+            "name": "Відколи"
+          }
+        }
+      }
+    },
     "camera": {
       "live": {
         "name": "Наживо"

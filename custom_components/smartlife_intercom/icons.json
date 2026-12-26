@@ -1,5 +1,8 @@
 {
   "entity": {
+    "binary_sensor": {
+      "frozen": { "default": "mdi:monitor-shimmer" }
+    },
     "button": {
       "open_door": { "default": "mdi:door-open" },
       "open_gate": { "default": "mdi:gate-open" },

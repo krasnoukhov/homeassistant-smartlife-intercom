@@ -46,6 +46,23 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "frozen": {
+        "name": "Frozen",
+        "state_attributes": {
+          "reason": {
+            "name": "Reason",
+            "state": {
+              "ring": "A ring without its picture",
+              "video": "No video"
+            }
+          },
+          "since": {
+            "name": "Since"
+          }
+        }
+      }
+    },
     "camera": {
       "live": {
         "name": "Live"

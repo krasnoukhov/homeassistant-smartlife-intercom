@@ -15,7 +15,13 @@ from .coordinator import SmartLifeIntercomConfigEntry, SmartLifeIntercomCoordina
 
 LOGGER = logging.getLogger(__name__)
 
-PLATFORMS = (Platform.BUTTON, Platform.CAMERA, Platform.EVENT, Platform.SENSOR)
+PLATFORMS = (
+    Platform.BINARY_SENSOR,
+    Platform.BUTTON,
+    Platform.CAMERA,
+    Platform.EVENT,
+    Platform.SENSOR,
+)
 
 # 1.1 keyed lock entities by ABLE's names: <dev>_148_open_door, <dev>_148_door_command
 OLD_LOCK_UNIQUE_ID = re.compile(
@@ -54,6 +60,7 @@ async def async_setup_entry(
         raise ConfigEntryNotReady from err
     bridge = CameraBridge(hass, entry)
     coordinator.bridge = bridge
+    bridge.on_frozen_change = coordinator.async_update_listeners
     if bridge.configured:
         try:
             await bridge.async_start()

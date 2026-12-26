@@ -28,7 +28,10 @@ from .const import (
     BRIDGE_URL,
     CAMERA_BRIDGE_PORT,
     CAMERA_CHANNEL_KEY,
+    CAMERA_DEAD_SESSIONS,
+    CAMERA_DEAD_WINDOW_SECONDS,
     CAMERA_GRACE_SECONDS,
+    CAMERA_LIVE_PACKETS,
     CAMERA_PACKAGE,
     CAMERA_PHONE_DEVICE_ID,
     CAMERA_PORT,
@@ -79,6 +82,11 @@ class CameraBridge:
         self._media_due = 0.0  # monotonic time the next packet is due by
         self._last_media = float("-inf")
         self._last_restart = -CAMERA_RESTART_BACKOFF_SECONDS
+        self._session_live = False
+        self._dead_sessions = 0
+        self.live_at = 0.0  # unix time video last really flowed
+        self.frozen_at: float | None = None  # unix time the video froze
+        self.on_frozen_change: Callable[[], None] | None = None
         self._arch = bridge_arch()
         self._retry: CALLBACK_TYPE | None = None
 
@@ -335,6 +343,7 @@ class CameraBridge:
             now - self._media_due + CAMERA_STALL_SECONDS,
             self._viewers,
         )
+        self._count_dead_session(now)
         self._last_restart = now
         self._ready.clear()
         async with self._start_lock:
@@ -346,12 +355,40 @@ class CameraBridge:
                 self._log_path,
             )
 
+    def _count_dead_session(self, now: float) -> None:
+        if self._session_live or now - self._last_restart > CAMERA_DEAD_WINDOW_SECONDS:
+            self._dead_sessions = 0
+        if not self._session_live:
+            self._dead_sessions += 1
+        self._session_live = False
+        if self._dead_sessions >= CAMERA_DEAD_SESSIONS and self.frozen_at is None:
+            LOGGER.warning("Smart Life intercom's video is frozen")
+            self._set_frozen(time.time())
+
+    def _set_frozen(self, at: float | None) -> None:
+        if self.frozen_at == at:
+            return
+        self.frozen_at = at
+        if self.on_frozen_change:
+            self.on_frozen_change()
+
+    def clear_frozen(self) -> None:
+        self._dead_sessions = 0
+        self._set_frozen(None)
+
+    def _on_live(self) -> None:
+        self._session_live = True
+        self.live_at = time.time()
+        self.clear_frozen()
+
     def _on_play(self) -> None:
         if not self._viewers:
             # Within its grace the bridge reuses the session, which may be the
             # dead one: HA's clients retry every ~5 s, so don't wait 10 s there
             now = time.monotonic()
             warm = now - self._last_media < CAMERA_GRACE_SECONDS
+            if not warm:
+                self._session_live = False
             self._media_due = now + (
                 CAMERA_STALL_SECONDS if warm else CAMERA_START_SECONDS
             )
@@ -372,6 +409,14 @@ class CameraBridge:
         upstream_writer: asyncio.StreamWriter | None = None
         relays: list[asyncio.Future] = []
         playing = False
+        packets = 0
+
+        def on_media() -> None:
+            nonlocal packets
+            packets += 1
+            self._on_media()
+            if packets >= CAMERA_LIVE_PACKETS:
+                self._on_live()
 
         def on_play() -> None:
             nonlocal playing
@@ -389,7 +434,7 @@ class CameraBridge:
                     _relay_to_bridge(client_reader, upstream_writer, on_play)
                 ),
                 asyncio.ensure_future(
-                    relay_from_bridge(upstream_reader, client_writer, self._on_media)
+                    relay_from_bridge(upstream_reader, client_writer, on_media)
                 ),
             ]
             # Either side ending ends both, so a viewer whose bridge went away
