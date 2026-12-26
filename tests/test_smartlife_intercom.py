@@ -49,6 +49,7 @@ from custom_components.smartlife_intercom.const import (
     CONF_SID,
     DOMAIN,
 )
+from custom_components.smartlife_intercom.frozen import lost_ring_at
 from custom_components.smartlife_intercom.rtsp import PcmToMuLaw, relay_from_bridge
 
 # The real one; the dp_log fixture patches the class
@@ -96,6 +97,17 @@ DEVICE_SD = {
         _dp(111, "sd_format", "存储卡格式化"),
     ],
     "dps": {**DEVICE["dps"], "109": "15538176|1113088|14425088", "110": 1},
+}
+# The ABLE's ring DPs, and the one it reports only when it starts
+DEVICE_RINGS = {
+    **DEVICE_SD,
+    "schema": [
+        *DEVICE_SD["schema"],
+        _dp(154, "doorbell_pic", "", "ro", "raw"),
+        _dp(185, "alarm_message", "", "ro", "raw"),
+        _dp(231, "ipc_c_switch_channel", "", "rw", "string"),
+        _dp(240, "access_lock_support", "", "ro", "string"),
+    ],
 }
 # Another vendor's monitor: one relay, factory name
 OTHER_ID = "bf11111111111111111111"
@@ -713,6 +725,135 @@ async def test_format_button_publishes_only_sd_format(hass: HomeAssistant) -> No
     assert hass.states.get("button.intercom_format_sd_card").state == "unavailable"
 
 
+CHANNEL, PICTURE, MESSAGE, START, SD = (
+    "ipc_c_switch_channel",
+    "doorbell_pic",
+    "alarm_message",
+    "access_lock_support",
+    "sd_status",
+)
+
+
+@pytest.mark.parametrize(
+    ("times", "lost"),
+    [
+        ({}, None),
+        ({CHANNEL: [1000], PICTURE: [1004], MESSAGE: [1005]}, None),
+        ({CHANNEL: [1000]}, 1000),
+        ({CHANNEL: [1000], MESSAGE: [900]}, 1000),
+        # The newest lost ring, until a whole one or a start
+        ({CHANNEL: [1000, 1500]}, 1500),
+        ({CHANNEL: [1000, 1500], PICTURE: [1504]}, None),
+        ({CHANNEL: [1000, 1500], START: [1500], SD: [1500]}, None),
+        # Switching channels right after a start
+        ({CHANNEL: [1000, 1009, 1017], START: [1000], SD: [1000]}, None),
+        ({CHANNEL: [1000, 1061], START: [1000], SD: [1000]}, 1061),
+        # The app asked for everything: neither a ring nor a sign of life
+        ({CHANNEL: [1000], SD: [1001]}, None),
+        ({CHANNEL: [1000, 1500], SD: [1500]}, 1000),
+        # Its picture may still come
+        ({CHANNEL: [1986]}, None),
+        ({CHANNEL: [1985]}, 1985),
+    ],
+)
+def test_lost_ring(times: dict, lost: int | None) -> None:
+    assert lost_ring_at(times, 2000) == lost
+
+
+async def test_frozen_after_a_lost_ring_until_the_monitor_restarts(
+    hass: HomeAssistant, dp_log: AsyncMock
+) -> None:
+    entry = _lock_entry(hass)
+    frozen = "binary_sensor.intercom_frozen"
+    ring = int(time.time()) - 120
+    dp_log.return_value = [(185, ring - 595), (154, ring - 596), (231, ring - 600)]
+
+    async def refresh() -> None:
+        await entry.runtime_data.async_refresh()
+        await hass.async_block_till_done()
+
+    with patch.object(
+        SmartLifeApi, "async_get_device", new=AsyncMock(return_value=DEVICE_RINGS)
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        assert hass.states.get(frozen).state == "off"
+        assert dp_log.await_args.args[1:] == ({110, 148, 154, 185, 231, 232, 240}, 50)
+
+        dp_log.return_value.insert(0, (231, ring))
+        await refresh()
+        state = hass.states.get(frozen)
+        assert state.state == "on"
+        assert state.attributes["reason"] == "ring"
+        assert (
+            state.attributes["since"] == datetime.fromtimestamp(ring, UTC).isoformat()
+        )
+
+        dp_log.side_effect = SmartLifeError("request frequency limit error!")
+        await refresh()
+        assert hass.states.get(frozen).state == "on"
+
+        dp_log.side_effect = None
+        dp_log.return_value = [
+            (dp, ring + 60) for dp in (110, 231, 240)
+        ] + dp_log.return_value
+        await refresh()
+        state = hass.states.get(frozen)
+        assert state.state == "off"
+        assert state.attributes["since"] is None
+
+
+async def test_frozen_follows_the_video(hass: HomeAssistant, dp_log: AsyncMock) -> None:
+    entry = _lock_entry(hass)
+    frozen = "binary_sensor.intercom_frozen"
+    ring = int(time.time()) - 60
+    with patch.object(
+        SmartLifeApi, "async_get_device", new=AsyncMock(return_value=DEVICE_RINGS)
+    ) as device:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        bridge = entry.runtime_data.bridge
+
+        bridge._count_dead_session(1000)
+        await hass.async_block_till_done()
+        assert hass.states.get(frozen).state == "off"
+        bridge._last_restart = 1000
+        bridge._count_dead_session(1030)
+        await hass.async_block_till_done()
+        state = hass.states.get(frozen)
+        assert state.state == "on"
+        assert state.attributes["reason"] == "video"
+
+        # Flowing video also clears a ring that only looked lost
+        dp_log.return_value = [(231, ring)]
+        await entry.runtime_data.async_refresh()
+        await hass.async_block_till_done()
+        assert hass.states.get(frozen).attributes["reason"] == "ring"
+        bridge._on_live()
+        await hass.async_block_till_done()
+        assert hass.states.get(frozen).state == "off"
+
+        # No video from an offline monitor is no freeze
+        bridge._set_frozen(time.time())
+        device.return_value = {**DEVICE_RINGS, "isOnline": False}
+        await entry.runtime_data.async_refresh()
+        device.return_value = DEVICE_RINGS
+        await entry.runtime_data.async_refresh()
+        await hass.async_block_till_done()
+        assert hass.states.get(frozen).state == "off"
+
+
+async def test_no_frozen_sensor_without_a_way_to_tell(hass: HomeAssistant) -> None:
+    entry = _lock_entry(hass)
+    with patch.object(
+        SmartLifeApi, "async_get_device", new=AsyncMock(return_value=DEVICE_SD)
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert hass.states.get("binary_sensor.intercom_frozen") is None
+
+
 async def test_upgrade_keeps_renamed_lock_entities(hass: HomeAssistant) -> None:
     entry = _lock_entry(hass)
     registry = er.async_get(hass)
@@ -1084,6 +1225,69 @@ async def test_watchdog_restarts_a_silent_stream_once_per_backoff(
         bridge._media_due = time.monotonic() - 1
         await bridge._async_check_media()
         assert bridge._async_stop_process.await_count == 1
+
+
+async def test_two_dead_sessions_in_a_row_are_a_freeze(hass: HomeAssistant) -> None:
+    bridge = watched_bridge(hass)
+    changes = []
+    bridge.on_frozen_change = lambda: changes.append(bridge.frozen_at)
+
+    async def restart(after: float) -> None:
+        """The watchdog gives up on the session, this long after the last one."""
+        bridge._last_restart = time.monotonic() - after
+        bridge._media_due = time.monotonic() - 1
+        await bridge._async_check_media()
+
+    with patch.object(
+        CameraBridge, "running", new_callable=PropertyMock, return_value=True
+    ):
+        bridge._on_play()
+        bridge._on_live()
+        await restart(600)  # it worked until then
+        await restart(31)
+        assert bridge.frozen_at is None
+        await restart(600)  # another single one, much later
+        assert bridge.frozen_at is None
+        await restart(31)
+        assert bridge.frozen_at == pytest.approx(time.time(), abs=5)
+        await restart(31)
+        assert len(changes) == 1
+        bridge._on_live()
+        assert bridge.frozen_at is None
+        assert len(changes) == 2
+
+
+@pytest.mark.parametrize(("packets", "live"), [(22, False), (100, True)])
+async def test_one_keyframe_is_no_live_video(
+    hass: HomeAssistant, socket_enabled: None, packets: int, live: bool
+) -> None:
+    async def fake_bridge(reader, writer):
+        await reader.readuntil(b"\r\n\r\n")
+        packet = rtp(96, 1, 0, b"hevc")
+        writer.write((b"$\x00" + struct.pack(">H", len(packet)) + packet) * packets)
+        await writer.drain()
+        writer.close()
+
+    upstream = await asyncio.start_server(fake_bridge, "127.0.0.1", 0)
+    bridge = watched_bridge(hass)
+    proxy = await asyncio.start_server(bridge._async_proxy_connection, "127.0.0.1", 0)
+    bridge._ready.set()
+    with patch(
+        "custom_components.smartlife_intercom.bridge.CAMERA_BRIDGE_PORT",
+        upstream.sockets[0].getsockname()[1],
+    ):
+        reader, writer = await asyncio.open_connection(
+            "127.0.0.1", proxy.sockets[0].getsockname()[1]
+        )
+        writer.write(b"PLAY rtsp://127.0.0.1:8556/Intercom RTSP/1.0\r\nCSeq: 1\r\n\r\n")
+        await writer.drain()
+        await asyncio.wait_for(reader.read(), 2)
+    assert bridge._last_media > 0
+    assert bridge._session_live is live
+    assert bool(bridge.live_at) is live
+    writer.close()
+    proxy.close()
+    upstream.close()
 
 
 async def test_watchdog_loop_survives_an_eager_start(hass: HomeAssistant) -> None:

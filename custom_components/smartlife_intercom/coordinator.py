@@ -32,14 +32,19 @@ from .const import (
     CONF_ENDPOINT,
     CONF_SID,
     DOMAIN,
+    DP_LOG_LIMIT,
     EVENT_EXTERNAL,
     EVENT_NOT_RECEIVED,
     EVENT_RECEIVED,
+    FROZEN_RING,
+    FROZEN_VIDEO,
     KNOWN_PRODUCTS,
     MANUFACTURER,
     SD_FORMAT_CODE,
+    SD_STATUS_CODE,
     UPDATE_INTERVAL_SECONDS,
 )
+from .frozen import RING_CODES, lost_ring_at, working_at
 
 LOGGER = logging.getLogger(__name__)
 
@@ -77,6 +82,8 @@ class SmartLifeIntercomCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._pending: defaultdict[int, list[float]] = defaultdict(list)
         self._ack_lock = asyncio.Lock()
         self._lock_listeners: list[LockListener] = []
+        self._lost_ring_at: int | None = None
+        self._working_at = 0
         self.api = SmartLifeApi(
             async_get_clientsession(hass),
             config_entry.data["email"],
@@ -96,8 +103,11 @@ class SmartLifeIntercomCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise UpdateFailed("Intercom lock controls are missing from Smart Life")
         self.locks = locks
         self.codes = dp_ids(device.get("schema"))
-        # Catches opens from the monitor's screen or the Smart Life app
-        await self._async_check_acks()
+        # Catches opens from the monitor's screen or the Smart Life app, and
+        # rings a frozen monitor didn't finish
+        await self._async_check_log()
+        if self.bridge is not None and not device.get("isOnline"):
+            self.bridge.clear_frozen()  # no video because it's offline
         return device
 
     def value(self, code: str) -> Any:
@@ -105,6 +115,21 @@ class SmartLifeIntercomCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if (dp_id := self.codes.get(code)) is None:
             return None
         return ((self.data or {}).get("dps") or {}).get(str(dp_id))
+
+    @property
+    def reports_rings(self) -> bool:
+        return all(code in self.codes for code in RING_CODES)
+
+    @property
+    def frozen(self) -> tuple[str, float] | None:
+        """What gave the freeze away and when, None while the monitor works."""
+        live_at = self.bridge.live_at if self.bridge else 0
+        if self._lost_ring_at is not None and self._lost_ring_at > live_at:
+            return FROZEN_RING, self._lost_ring_at
+        frozen_at = self.bridge.frozen_at if self.bridge else None
+        if frozen_at is not None and frozen_at > self._working_at:
+            return FROZEN_VIDEO, frozen_at
+        return None
 
     async def async_format_sd(self) -> None:
         await self.api.async_publish_dp(
@@ -131,20 +156,35 @@ class SmartLifeIntercomCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         deadline = pressed + ACK_TIMEOUT_SECONDS
         while time.time() < deadline:
             await asyncio.sleep(ACK_POLL_SECONDS)
-            await self._async_check_acks()
+            await self._async_check_log()
             if pressed not in self._pending[dp_id]:
                 return
         if pressed in self._pending[dp_id]:
             self._pending[dp_id].remove(pressed)
             self._notify(dp_id, EVENT_NOT_RECEIVED, pressed, None)
 
-    async def _async_check_acks(self) -> None:
+    async def _async_check_log(self) -> None:
+        watched: dict[int, str] = {}
+        if self.reports_rings:
+            watched = {
+                self.codes[code]: code
+                for code in (*RING_CODES, SD_STATUS_CODE)
+                if code in self.codes
+            }
         async with self._ack_lock:
             try:
-                reports = await self.api.async_get_dp_log(self.device_id, self.locks)
+                reports = await self.api.async_get_dp_log(
+                    self.device_id, {*self.locks, *watched}, DP_LOG_LIMIT
+                )
             except SmartLifeError as err:
                 LOGGER.debug("Could not read the intercom's DP log: %s", err)
                 return
+            times: defaultdict[str, list[int]] = defaultdict(list)
+            for dp_id, at in reports:
+                if dp_id in watched:
+                    times[watched[dp_id]].append(at)
+            self._lost_ring_at = lost_ring_at(times, time.time())
+            self._working_at = working_at(times)
             for dp_id, at in sorted(reports, key=lambda report: report[1]):
                 if dp_id not in self.locks or at <= self._handled.get(
                     dp_id, self._since

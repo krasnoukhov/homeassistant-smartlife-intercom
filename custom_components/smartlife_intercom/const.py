@@ -29,6 +29,13 @@ CAMERA_GRACE_SECONDS: Final = 30
 # CAMERA_STALL_SECONDS so the watchdog doesn't restart the camera for it
 CAMERA_DRAIN_SECONDS: Final = 3
 CAMERA_RESTART_BACKOFF_SECONDS: Final = 30
+# A frozen monitor still sends one keyframe (21 video packets, 1 audio) per
+# session; a working one gets past this in ~2 s
+CAMERA_LIVE_PACKETS: Final = 100
+# This many sessions in a row without that is a freeze. A single one happens
+# and recovers by itself.
+CAMERA_DEAD_SESSIONS: Final = 2
+CAMERA_DEAD_WINDOW_SECONDS: Final = 120
 CAMERA_PROXY_HOST: Final = "172.30.32.1"
 CAMERA_PROXY_PORT: Final = 8557
 CAMERA_PHONE_DEVICE_ID: Final = "a" * 44
@@ -71,6 +78,23 @@ SD_STATUSES: Final = {
     5: "no_card",
 }
 SD_NO_CARD: Final = 5
+
+# A ring is a channel report, then the picture and the message ~5 s later. A
+# frozen monitor sends only the first one.
+RING_CHANNEL_CODE: Final = "ipc_c_switch_channel"
+RING_PICTURE_CODE: Final = "doorbell_pic"
+RING_MESSAGE_CODE: Final = "alarm_message"
+# Reported at every start of the monitor and never otherwise
+START_CODE: Final = "access_lock_support"
+RING_FOLLOW_SECONDS: Final = 15
+# Channels switched on the monitor's screen look like a ring; right after a
+# start that is likelier than a freeze
+START_SETTLE_SECONDS: Final = 60
+# Enough for the newest ring and start next to the lock reports
+DP_LOG_LIMIT: Final = 50
+
+FROZEN_RING: Final = "ring"
+FROZEN_VIDEO: Final = "video"
 
 EVENT_RECEIVED: Final = "received"
 EVENT_NOT_RECEIVED: Final = "not_received"

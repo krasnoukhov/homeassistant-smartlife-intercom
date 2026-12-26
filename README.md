@@ -13,6 +13,7 @@ P2P camera stream through Home Assistant. This integration adds:
 - a button for each private relay DP
 - event entities that say whether the monitor got each press, and catch opens
   from the monitor's screen or the Smart Life app
+- a sensor that tells when the monitor froze and rings no longer arrive
 - a local live camera entity using Smart Life's WebRTC/P2P path
 - a Linux amd64/arm64 bridge, downloaded on first start, that exposes RTSP
   only on `127.0.0.1`
@@ -239,6 +240,26 @@ the same as the Smart Life app's storage page. Formatting is untested.
 The ABLE also advertises a 720×576 sub-stream. The monitor accepts a WebRTC
 offer for it but sends no media, so the camera always uses the 1080p stream.
 
+### 7. Frozen monitor
+
+The monitor's video can hang while it stays online. Rings then never reach
+Home Assistant, and only a restart of the monitor helps. The **Frozen**
+problem sensor ([`frozen.py`](custom_components/smartlife_intercom/frozen.py))
+opens no video of its own; it turns on for either sign:
+
+| `reason` | Sign | Noticed |
+| --- | --- | --- |
+| `ring` | the device log has a ring's channel report (`ipc_c_switch_channel`) with no picture (`doorbell_pic`) or message (`alarm_message`) after it | 15–75 s after the ring |
+| `video` | two sessions in a row with fewer than 100 packets while someone watches: a frozen monitor sends one keyframe (21 packets) and stops | ~1 min |
+
+`since` is the time of the lost ring, or when the video froze. It turns off
+when the monitor starts (`access_lock_support` is reported only then), a ring
+comes through whole, or live video flows.
+
+A freeze that nobody rings or watches through stays unnoticed until the first
+ring. Channels switched on the monitor's own screen look like a lost ring;
+those within a minute of a start are ignored.
+
 ## Installation
 
 Add `https://github.com/krasnoukhov/homeassistant-smartlife-intercom` to HACS
@@ -307,8 +328,8 @@ entries, OTP values, SID/ecode data, or real device IDs.
 The test suite covers OTP/configure/reconfigure flows, private-schema
 discovery for any product with relay DPs, entity naming and the 1.2 unique ID
 migration, exact DP request shape, button failures, press acknowledgement and
-external opens from the DP log, SD card sensors and formatting, and loopback
-RTSP source selection.
+external opens from the DP log, SD card sensors and formatting, frozen monitor
+detection, and loopback RTSP source selection.
 
 ## Third-party software
 
@@ -331,6 +352,7 @@ for its MIT notice and changes.
 - [Device coordinator](custom_components/smartlife_intercom/coordinator.py)
 - [Relay button entities](custom_components/smartlife_intercom/button.py)
 - [Lock command event entities](custom_components/smartlife_intercom/event.py)
+- [Frozen monitor detection](custom_components/smartlife_intercom/frozen.py)
 - [Camera entity](custom_components/smartlife_intercom/camera.py)
 - [Bridge process lifecycle](custom_components/smartlife_intercom/bridge.py)
 - [Focused tests](tests/test_smartlife_intercom.py)
