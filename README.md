@@ -262,11 +262,12 @@ those within a minute of a start are ignored.
 
 ## Installation
 
-Add `https://github.com/krasnoukhov/homeassistant-smartlife-intercom` to HACS
-as a custom repository (type **Integration**), install **Smart Life Intercom**
-and restart Home Assistant. Without HACS, copy
-`custom_components/smartlife_intercom` into `/config/custom_components/` and
-restart. Home Assistant 2025.3 or newer is required.
+[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=krasnoukhov&repository=homeassistant-smartlife-intercom&category=Integration)
+
+Click the button above, or add
+`https://github.com/krasnoukhov/homeassistant-smartlife-intercom` to HACS as a
+custom repository (type **Integration**). Download **Smart Life Intercom** and
+restart Home Assistant. Home Assistant 2025.3 or newer is required.
 
 Add **Smart Life Intercom**, enter the Smart Life account email and country
 calling code, then complete the emailed OTP flow. Reauthentication is also
